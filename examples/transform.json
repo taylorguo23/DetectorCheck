@@ -1,0 +1,38 @@
+{
+  "schema": "detectorcheck.worksheet.v1",
+  "mode": "traces",
+  "origin": "demo",
+  "meta": {
+    "label": "",
+    "reference": "",
+    "conditions": "",
+    "notes": "",
+    "source": "model",
+    "file": "",
+    "sheet": "",
+    "digest": "",
+    "edited": ""
+  },
+  "input": {
+    "data": "reference,display\r\n289,726\r\n704,1764\r\n624,1564\r\n739,1861\r\n689,1726\r\n58,149\r\n395,991\r\n152,384\r\n201,506\r\n452,1134\r\n957,2396\r\n556,1394\r\n443,1111\r\n284,714\r\n287,721\r\n369,926\r\n689,1726\r\n394,989\r\n290,729\r\n133,336\r\n203,511\r\n649,1626\r\n222,559\r\n71,181\r\n95,241\r\n793,1986\r\n91,231\r\n701,1756\r\n402,1009\r\n705,1766\r\n844,2114\r\n273,696\r\n344,864\r\n452,1134\r\n431,1081\r\n41,106\r\n960,2404\r\n786,1969\r\n63,161\r\n637,1596\r\n",
+    "first": "2",
+    "last": "",
+    "aCol": "A",
+    "bCol": "B",
+    "aX": "",
+    "bX": "",
+    "sourceA": "model",
+    "sourceB": "model",
+    "method": "transform",
+    "domain": "linear",
+    "direction": "forward",
+    "maxLag": "0",
+    "radius": "3",
+    "span": "",
+    "mapLag": "0",
+    "gain": "2.5",
+    "offset": "4",
+    "roundRule": "floor",
+    "digits": "0"
+  }
+}

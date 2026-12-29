@@ -1,0 +1,5 @@
+label,source,signalMode,wavelength,wavelengthUnit,area,areaUnit,response,responseUnit,net,netUnit,power,powerUnit,noiseMode,noise,noiseUnit,dark,darkUnit,reported_detectivity,reported_detectivityUnit,tolerance
+Synthetic UV,model,response,310,nm,0.03,mm²,0.14,A/W,,,,,asd,12,fA/√Hz,,,2.02e11,Jones,5
+Synthetic visible,model,net,540,nm,0.01,cm²,,,0.33,µA,1,µW,asd,6,fA/√Hz,,,5.5e12,Jones,5
+Synthetic near IR,model,net,850,nm,0.25,mm²,,,1.1,µA,2,µW,asd,18,fA/√Hz,0.5,nA,2.17e12,Jones,5
+Synthetic IR estimate,model,response,3.5,µm,0.1,mm²,0.8,A/W,,,,,shot,,,1,nA,,Jones,5

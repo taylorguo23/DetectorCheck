@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "To cite DetectorCheck, include the software version, input definitions and measurement assumptions."
+title: DetectorCheck
+repository-code: "https://github.com/taylorguo23/DetectorCheck"
+type: software
+authors:
+  - name: DetectorCheck contributors
+version: "0.3.0"
+license: MIT
+abstract: "Local photodetector performance verification for ultraviolet, visible and infrared measurements."
+keywords:
+  - photodetectors
+  - detectivity
+  - responsivity
+  - noise spectral density
+  - measurement verification

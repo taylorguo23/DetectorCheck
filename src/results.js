@@ -1,0 +1,713 @@
+'use strict';
+const {
+  esc,
+  t,
+  metric,
+  symbol,
+  unit,
+  short,
+  fmt,
+  interval,
+  withUnit,
+  signedPct,
+  summary,
+  note,
+  table,
+  tile,
+  status,
+  originName,
+} = require('./view');
+const { notes, formula } = require('./notes');
+const { card } = require('./plots');
+const { opts } = require('./forms');
+
+function metrics(heading, items, tag = '') {
+  return `<section class="band"><div class="row"><h2>${heading}</h2>${tag ? '<span class="bandTag">' + tag + '</span>' : ''}</div>
+    <div class="metrics" style="--count:${items.length}">${items
+      .map(
+        ([label, value, units = '']) => `<div><div class="metricTitle">${label}</div>
+      <strong>${value}</strong>${units ? '<div class="metricUnit">' + units + '</div>' : ''}</div>`
+      )
+      .join('')}</div></section>`;
+}
+function overline(text) {
+  return '<p class="hint">' + text + '</p>';
+}
+const rowText = (row) => t('Row ', '第 ') + row + t('', ' 行');
+const rowsText = (a, b) => t('Rows ', '行 ') + a + ' → ' + b;
+const quantity = (key, v) => [symbol[key] + ' · ' + metric(key), fmt(v), unit[key]];
+const valueAt = (point, units) =>
+  point ? fmt(point.value) + ' ' + units + ' · ' + rowText(point.row) : '—';
+const relativeHint = (tol) =>
+  t(
+    'Difference = (reported / calculated − 1) × 100%. The ±',
+    '相对差 = (报告值 / 计算值 − 1) × 100%。±'
+  ) +
+  short(tol) +
+  t(
+    '% tolerance is a screening choice, independent of experimental uncertainty.',
+    '% 为所选筛查容差，与实验不确定度不同。'
+  );
+function choose(key, label, options, value) {
+  return `<label class="plotChoice"><span>${label}</span><select data-chart="${key}">${opts(options, value)}</select></label>`;
+}
+function pointResult(o, plot) {
+  const source = {
+    supplied: t('Supplied density', '输入噪声密度'),
+    model:
+      o.noiseMode === 'shot'
+        ? t('Shot model only', '仅散粒噪声模型')
+        : t('Thermal model only', '仅热噪声模型'),
+    whiteEstimate: t('White-noise estimate', '白噪声估计'),
+    missing: t('No noise value', '无噪声数值'),
+  }[o.source];
+  const v = o.values;
+  const keys = ['detectivity', 'response', 'eqe', 'nep'];
+  const items = keys.map((key) => quantity(key, v[key]));
+  if (v.detectivity === null) items.push(items.shift());
+  let html = metrics(t('Detector metrics', '探测器指标'), items, source);
+  const outside = o.comparisons.filter((x) => x.outside).length;
+  const total = o.comparisons.length;
+  const rendered = keys.map((key) => {
+    const c = o.comparisons.find((x) => x.key === key),
+      u = o.unavailable.find((x) => x.key === key);
+    const reported = c?.reported ?? u?.reported;
+    const result = c
+      ? status(c.outside)
+      : u
+        ? u.reason === 'input'
+          ? t('Used as input', '已作输入')
+          : t('Incomplete', '缺少输入')
+        : '—';
+    return [
+      `<strong>${symbol[key]}</strong> <small>${unit[key]}</small>`,
+      fmt(v[key]),
+      fmt(reported),
+      signedPct(c?.deltaPct),
+      result,
+    ];
+  });
+  let comparison = table(
+    [
+      t('Metric', '指标'),
+      t('Calculated', '计算值'),
+      t('Reported', '报告值'),
+      t('Difference', '相对差'),
+      t('Check', '核查'),
+    ],
+    rendered,
+    'metricsTable'
+  );
+  if (!total)
+    comparison += overline(
+      t(
+        'Enter reported values to compare them with the reconstruction. An input cannot verify itself.',
+        '添加报告值即可与复算值比较。用作输入的量无法验证自身。'
+      )
+    );
+  else comparison += overline(relativeHint(o.tolerancePct));
+  if (o.impliedASD !== null && o.comparisons.find((x) => x.key === 'detectivity').outside) {
+    comparison += note(
+      t('The reported D* would require ', '要得到报告的 D*，') +
+        '<b>' +
+        withUnit(o.impliedASD * 1e15, 'fA/√Hz') +
+        '</b>' +
+        t(' at the given area, or ', ' 为固定面积时所需的噪声密度，或 ') +
+        '<b>' +
+        withUnit(o.impliedArea * 100, 'mm²') +
+        '</b>' +
+        t(
+          ' at the given noise. Check the noise model and area convention.',
+          ' 为固定噪声时所需的面积。请核实噪声模型与面积定义。'
+        ),
+      'attention'
+    );
+  }
+  const action = total
+    ? status(outside > 0, t('Within tolerance', '在容差内'), outside + t(' to review', ' 项需核查'))
+    : '';
+  html += tile(t('Reported vs calculated', '报告值与计算值'), comparison, action);
+  const refList = [
+    [source, o.noise, v.detectivity],
+    [t('Shot noise only', '仅散粒噪声'), o.shotASD, o.shotD],
+    [t('Thermal noise only', '仅热噪声'), o.thermalASD, o.thermalD],
+    [
+      t('Implied by reported D*', '由报告 D* 反推'),
+      o.impliedASD,
+      o.comparisons.find((x) => x.key === 'detectivity')?.reported,
+    ],
+  ];
+  if (v.detectivity !== null) {
+    const data = refList.filter(
+      ([, i, d], j) =>
+        i > 0 && d > 0 && !((j === 1 && o.noiseMode === 'shot') || (j === 2 && o.noiseMode === 'thermal'))
+    );
+    const xVals = data.map((x) => x[1] * 1e15);
+    const a = Math.log10(Math.min(...xVals)) - 0.35,
+      b = Math.log10(Math.max(...xVals)) + 0.35;
+    const fn = (x) => (v.response * Math.sqrt(o.conditions.area) * 1e15) / x;
+    const curve = Array.from({ length: 101 }, (_, k) => {
+      const x = 10 ** (a + ((b - a) * k) / 100);
+      return { x, y: fn(x) };
+    });
+    for (const x of xVals) curve.push({ x, y: fn(x) });
+    curve.sort((x, y) => x.x - y.x);
+    html += plot({
+      title: t('Detectivity versus assumed noise', '比探测率与假设噪声的关系'),
+      xLabel: t('Current noise ASD (fA/√Hz)', '电流噪声幅度谱密度 (fA/√Hz)'),
+      xUnit: 'fA/√Hz',
+      yLabel: 'D* (Jones)',
+      xlog: true,
+      ylog: true,
+      series: [
+        { name: 'D*', data: curve, noDots: true },
+        ...data.map(([name, x, y]) => ({ name, data: [{ x: x * 1e15, y }] })),
+      ],
+      focus: curve.findIndex((p) => p.x === o.noise * 1e15),
+      caption: t(
+        'Calculated sensitivity curve at fixed area and responsivity. Each marker is an alternative noise basis. The horizontal axis is noise density.',
+        '固定面积和响应度时的计算曲线。标记表示不同噪声依据。横坐标为噪声密度。'
+      ),
+    });
+  }
+  if (refList.some((v) => v[1] !== null)) {
+    html += tile(
+      t('Noise reference values', '噪声参考值'),
+      table(
+        [t('Basis', '依据'), 'iₙ (fA/√Hz)', 'D* (Jones)'],
+        refList
+          .filter(
+            ([, i], j) =>
+              i !== null &&
+              !((j === 1 && o.noiseMode === 'shot') || (j === 2 && o.noiseMode === 'thermal'))
+          )
+          .map(([name, i, d]) => [name, fmt(i * 1e15), fmt(d)])
+      ) +
+        overline(
+          t(
+            'The two ideal component models omit other noise. The shot estimate uses the magnitude of dark current.',
+            '两种理想分量模型均未包含其他噪声，散粒噪声使用暗电流幅值。'
+          )
+        )
+    );
+  }
+  return (
+    html +
+    notes(o.flags, [
+      t(
+        'Match electrical bandwidth, optical overlap, wavelength and operating conditions. The calculation checks internal consistency only.',
+        '请核对电学带宽、光斑重叠面积、波长和工作条件。此处仅核查内部一致性。'
+      ),
+    ]) +
+    formula('performance')
+  );
+}
+function spectrumResult(o, plot, view) {
+  const hz = o.sweep === 'frequency';
+  const hasClaims = !!(o.worstD || o.worstCross);
+  const metricsList = [[t('Points', '数据点'), o.count, o.xUnit + ' · ' + interval(o.range, 4)]];
+  if (hz) metricsList.push([t('Band RMS', '带内 RMS'), fmt(o.rms), 'A']);
+  if (o.peakR) metricsList.push([t('Peak R', 'R 峰值'), fmt(o.peakR.value), 'A/W']);
+  if (o.peakD) metricsList.push([t('Peak D*', 'D* 峰值'), fmt(o.peakD.value), 'Jones']);
+  if (!hz && metricsList.length < 4)
+    metricsList.push([t('Peak EQE', 'EQE 峰值'), fmt(Math.max(...o.points.map((p) => p.eqe))), '%']);
+  let html = metrics(
+    t('Spectral summary', '谱线概况'),
+    metricsList,
+    hz ? t('Frequency sweep', '频率扫描') : t('Wavelength sweep', '波长扫描')
+  );
+  const keys = (
+    hz ? ['noise', 'response', 'detectivity', 'nep'] : ['response', 'eqe', 'detectivity', 'nep', 'noise']
+  ).filter((key) => o.points[0][key] !== null);
+  const preferred = hz ? 'noise' : o.sourceQuantity === 'efficiency' ? 'eqe' : 'response';
+  const key = keys.includes(view.quantity) ? view.quantity : preferred;
+  const label = symbol[key] + ' (' + unit[key] + ')';
+  const reported =
+    key === 'detectivity' && o.worstD ? 'reportedD' : o.worstCross?.key === key ? 'reportedCross' : null;
+  const series = [{ name: metric(key), data: o.points.map((p) => ({ x: p.x, y: p[key], row: p.row })) }];
+  if (reported)
+    series.push({
+      name: t('Reported', '报告值'),
+      data: o.points.map((p) => ({ x: p.x, y: p[reported] })),
+    });
+  const scale = view.scale || (hz ? 'both' : 'linear');
+  const control = `<div class="row control">${choose('quantity', t('Quantity', '物理量'), Object.fromEntries(keys.map((k) => [k, symbol[k] + ' · ' + metric(k)])), key)}${choose('scale', t('Axes', '坐标轴'), { linear: t('Linear', '线性'), x: t('Log x', 'x 对数'), y: t('Log y', 'y 对数'), both: t('Log x & y', '双对数') }, scale)}</div>`;
+  html += plot({
+    title: t('Spectral profile', '谱线'),
+    control,
+    xLabel: hz ? t('Frequency (Hz)', '频率 (Hz)') : t('Wavelength (nm)', '波长 (nm)'),
+    xUnit: o.xUnit,
+    yLabel: label,
+    series,
+    xlog: ['x', 'both'].includes(scale),
+    ylog: ['y', 'both'].includes(scale),
+    read: (p) => rowText(p.row) + ' · ' + short(p.x, 5) + ' ' + o.xUnit,
+    caption: t(
+      'Line segments connect the supplied coordinates. Use the slider to inspect values and the CSV export for every row.',
+      '连线按输入坐标绘制。可使用滑块查看具体数值，CSV 导出包含所有行。'
+    ),
+  });
+  if (hasClaims) {
+    const comp = [
+      [o.worstD, o.beyondD],
+      [o.worstCross, o.beyondCross],
+    ].filter(([a]) => a);
+    const rows = comp.map(([a, beyond]) => [
+      symbol[a.key],
+      beyond + ' / ' + o.count,
+      rowText(a.row),
+      fmt(a.calculated),
+      fmt(a.reported),
+      signedPct(a.deltaPct),
+    ]);
+    html += tile(
+      t('Largest differences', '最大相对差'),
+      table(
+        [
+          t('Metric', '指标'),
+          t('Outside', '超容差'),
+          t('Source', '来源'),
+          t('Calculated', '计算值'),
+          t('Reported', '报告值'),
+          'Δ',
+        ],
+        rows
+      ) + overline(relativeHint(o.tolerancePct)),
+      status(o.beyondD + o.beyondCross > 0)
+    );
+  }
+  const peaks = [];
+  if (o.peakR) peaks.push([t('Highest R', '最大 R'), valueAt(o.peakR, 'A/W')]);
+  if (o.peakD) peaks.push([t('Highest D*', '最大 D*'), valueAt(o.peakD, 'Jones')]);
+  peaks.push([t('Widest / median interval', '最大间隔 / 中位间隔'), fmt(o.gapRatio) + '×']);
+  html += tile(
+    t('Sampled points', '采样点'),
+    summary(peaks) +
+      overline(
+        t(
+          'Peak values are restricted to the supplied grid. Different quantities can peak at different coordinates.',
+          '峰值仅限输入网格，不同物理量可在不同坐标达到峰值。'
+        )
+      )
+  );
+  return html + notes(o.flags) + formula('spectrum');
+}
+function traceResult(o, plot) {
+  const scan = o.method === 'residual',
+    p = o.points,
+    first = p[0],
+    last = p.at(-1);
+  const dir = o.reversed ? t('B reversed', 'B 反向') : t('B as supplied', 'B 原始方向');
+  const pairLabel = t('Aligned pair', '配对序号');
+  const read = (_, k) => 'A ' + rowText(p[k].rowA) + ' · B ' + rowText(p[k].rowB);
+  const series = (name, key) => ({
+    name,
+    data: p.map((v, j) => ({ x: j + 1, y: v[key] })),
+    noDots: o.count > 60,
+  });
+  const caption = t(
+    'Pairs are numbered within the selected overlap. The slider gives original A and B row numbers.',
+    '配对序号从所选重叠段起点开始。滑块显示原始 A、B 行号。'
+  );
+  const base = { xLabel: pairLabel, xUnit: '', read, caption };
+  const fields = [
+    [t('Source rows A', 'A 原始行'), rowsText(first.rowA, last.rowA)],
+    [t('Source rows B', 'B 原始行'), rowsText(first.rowB, last.rowB)],
+    [t('Samples available in A / B', 'A / B 可用样本'), o.lengthA + ' / ' + o.lengthB],
+    [t('Lag of oriented B', '调整方向后 B 的位移'), fmt(o.lag)],
+  ];
+  let html = '';
+  if (scan) {
+    const value = (r) =>
+      r === null
+        ? '—'
+        : Math.abs(r) < 1 && Math.abs(r) > 0.99995
+          ? (r < 0 ? '≈ −1' : '≈ 1') + '<sup>†</sup>'
+          : fmt(r, 6);
+    const domain = o.domain === 'log' ? 'log₁₀' : t('Linear', '线性');
+    html += metrics(
+      t('Strongest residual alignment', '最强残差对齐'),
+      [
+        [t('Residual r', '残差 r'), value(o.residualR), t('Pearson correlation', '皮尔逊相关')],
+        [t('Signal r', '信号 r'), value(o.rawR), domain],
+        [t('Matched pairs', '配对数'), o.count, t('Interior samples', '内部样本')],
+        [t('Windows tried', '尝试窗口'), o.trials, fmt(o.eligible, 6) + t(' usable', ' 可用')],
+      ],
+      dir
+    );
+    if ([o.residualR, o.rawR].some((v) => Math.abs(v) > 0.99995 && Math.abs(v) < 1)) {
+      html += overline(
+        '† ' +
+          t('Stored correlation', '存储的相关系数') +
+          ' · ' +
+          t('Residual', '残差') +
+          ' ' +
+          esc(o.residualR) +
+          ' · ' +
+          t('Signal', '信号') +
+          ' ' +
+          esc(o.rawR)
+      );
+    }
+    html += plot({
+      ...base,
+      title: t('Residual fingerprints', '残差指纹'),
+      yLabel: t('Standardized residual', '标准化残差'),
+      series: [series('A', 'resAZ'), series('B', 'resBZ')],
+    });
+    if (o.rawR !== null)
+      html += plot({
+        ...base,
+        title: t('Aligned signals', '对齐信号'),
+        yLabel: t('Standardized signal', '标准化信号') + ' · ' + domain,
+        series: [series('A', 'aZ'), series('B', 'bZ')],
+      });
+    fields.push(
+      [t('Trend width', '趋势宽度'), 2 * o.radius + 1],
+      [t('Fit slope', '拟合斜率'), fmt(o.slope, 7)],
+      [t('Fit intercept', '拟合截距'), fmt(o.intercept, 7)],
+      [t('Fit RMSE', '拟合 RMSE'), fmt(o.rmse)]
+    );
+    html += tile(
+      t('Alignment details', '对齐详情'),
+      summary(fields) +
+        overline(
+          t(
+            'Shift is in samples. The maximum absolute residual correlation selects the window. The fit predicts B from A in the selected signal scale before standardizing.',
+            '位移以样本为单位。以残差相关系数绝对值最大的窗口为准。回归在标准化之前按所选信号尺度用 A 预测 B。'
+          )
+        )
+    );
+  } else {
+    html += metrics(
+      t('Specified rule', '指定规则'),
+      [
+        [t('Exact matches', '完全相符'), o.matches, '/ ' + o.count],
+        [t('Longest run', '最长连续段'), o.longest, t('Consecutive pairs', '连续配对数')],
+        [t('Other pairs', '其余配对'), o.count - o.matches, t('Different values', '不同数值')],
+      ],
+      dir
+    );
+    html += plot({
+      ...base,
+      title: t('Predicted and supplied values', '预测值与输入值'),
+      yLabel: t('B in supplied units', 'B（输入单位）'),
+      series: [series(t('Supplied B', '输入 B'), 'b'), series(t('Predicted B', '预测 B'), 'predicted')],
+    });
+    html += plot({
+      ...base,
+      title: t('Difference after the rule', '变换后差值'),
+      yLabel: t('B − predicted B', 'B − 预测 B'),
+      series: [series('Δ', 'difference')],
+    });
+    if (o.bestRun)
+      fields.push(
+        [t('Longest run A', 'A 最长连续段'), rowsText(o.bestRun.startA, o.bestRun.endA)],
+        [t('Longest run B', 'B 最长连续段'), rowsText(o.bestRun.startB, o.bestRun.endB)]
+      );
+    fields.push([t('Distinct predicted display values', '不同预测显示值'), o.levels]);
+    html += tile(
+      t('Alignment details', '对齐详情'),
+      summary(fields) +
+        overline(
+          t(
+            'Pair equality uses exact decimal arithmetic. Plotting and CSV display use floating-point values.',
+            '配对相等性以精确十进制运算判断。图形与 CSV 使用浮点显示值。'
+          )
+        )
+    );
+  }
+  return html + notes(o.flags) + formula(o.method);
+}
+function statResult(o, plot) {
+  const extra = [],
+    calc = t('Calculated', '计算值'),
+    claim = t('Reported', '报告值');
+  let html = '';
+  const convention = o.rounded ? t('Rounded', '按末位取整') : t('Exact inputs', '精确输入');
+  if (o.model === 'histogram') {
+    const has = o.reportedSum !== null;
+    const series = [{ name: calc, data: o.bins.map((p) => ({ x: p.bin, y: p.observed })) }];
+    if (has) series.push({ name: claim, data: o.bins.map((p) => ({ x: p.bin, y: p.reported })) });
+    html = metrics(
+      t('Reconstructed histogram', '重建直方图'),
+      [
+        [t('In range', '区间内'), o.inRange, '/ ' + o.n],
+        [t('Mean', '均值'), fmt(o.mean), t('All rows', '所有行')],
+        [t('SD', '标准差'), fmt(o.sd), t('All rows', '所有行')],
+        [
+          t('Different bins', '计数不同'),
+          has ? o.different : '—',
+          has ? '/ ' + o.bins.length : t('No comparison', '无对比'),
+        ],
+      ],
+      t('Equal width', '等宽区间')
+    );
+    const read = (p, k) =>
+      '[' +
+      short(o.bins[k].left, 6) +
+      ', ' +
+      short(o.bins[k].right, 6) +
+      (k === o.bins.length - 1 ? ']' : ')');
+    html += plot({
+      title: t('Counts by bin', '各区间计数'),
+      bars: true,
+      series,
+      read,
+      xLabel: t('Bin number', '区间序号'),
+      yLabel: t('Count', '计数'),
+      caption: t(
+        'The rightmost endpoint is included. Move the slider to display a bin and its counts.',
+        '包含最右端点。移动滑块查看对应区间与计数。'
+      ),
+    });
+    html += tile(
+      t('Counts and endpoints', '计数与端点'),
+      summary([
+        [t('Observed range', '实际范围'), interval([o.minimum, o.maximum])],
+        [t('Bin width', '区间宽度'), fmt(o.width)],
+        [t('Below / above limits', '低于下限 / 高于上限'), o.below + ' / ' + o.above],
+        [t('Reported total', '报告总数'), has ? o.reportedSum : '—'],
+      ]) +
+        (has && o.different
+          ? table(
+              [t('Bin', '区间'), calc, claim, 'Δ'],
+              o.bins
+                .filter((b) => b.delta !== 0)
+                .slice(0, 20)
+                .map((b) => [read(null, b.bin - 1), b.observed, b.reported, b.delta])
+            )
+          : '') +
+        (o.different > 20
+          ? overline(
+              t(
+                'Showing the first 20 differences. Export CSV for all bins.',
+                '仅显示前 20 处不同。导出 CSV 可查看所有区间。'
+              )
+            )
+          : ''),
+      has ? status(o.outside, t('Counts agree', '计数一致')) : ''
+    );
+    extra.push(
+      t(
+        'Verify inclusion rules, weighting, plotted axis limits, bin edges and whether the source was rounded before plotting.',
+        '请核对纳入标准、权重、绘图轴限、区间边界及绘图前的取整处理。'
+      )
+    );
+  } else {
+    const outcome = o.outside
+      ? t('Outside the stated constraints', '与给定条件不相容')
+      : t('No conflict in this check', '此项核查未见冲突');
+    html = `<section class="verdict ${o.outside ? 'question' : 'neutral'}"><span>${convention} · n = ${o.n}</span><h2>${outcome}</h2>
+      <p>${t('This conclusion depends on the inputs, definitions and assumptions below.', '结论取决于以下输入、定义和假设。')}</p></section>`;
+    if (o.model === 'range') {
+      const rows = [
+        [t('Mean', '均值'), interval(o.reportedMean, 6), interval(o.meanBounds, 6)],
+        [t('SD', '标准差'), interval(o.reportedSD, 6), interval(o.sdBounds, 6)],
+      ];
+      const reason =
+        o.reason === 'mean'
+          ? t(
+              'The mean cannot fit the two observed extremes. The SD test was skipped.',
+              '均值与所报两个极值不相容，已跳过标准差核查。'
+            )
+          : o.reason === 'sd'
+            ? t(
+                'The reported SD and the feasible envelope do not intersect.',
+                '所报标准差范围与可行包络无交集。'
+              )
+            : t(
+                'The two reported intervals intersect their respective bounds.',
+                '两个报告区间各自与相应边界有交集。'
+              );
+      html += tile(
+        t('Mean and standard deviation', '均值与标准差'),
+        table([t('Metric', '指标'), claim, t('Allowed bounds', '允许范围')], rows) +
+          note(reason, o.outside ? 'attention' : '')
+      );
+      extra.push(
+        o.rounded
+          ? t(
+              'Rounded values use conservative outer bounds. Feasibility inside these bounds is not guaranteed. Verify the observed endpoints, n, weights, SD versus standard error and the divisor.',
+              '取整值采用保守的外界限。落在界内不能保证存在可行样本。请核对实测极值、样本量、权重、标准差与标准误及分母。'
+            )
+          : t(
+              'Exact-input limits assume continuous unweighted observations and at least one occurrence of each endpoint. Discrete data can impose extra constraints.',
+              '精确输入假设未加权的连续观测，每个极值至少出现一次。离散数据可能存在更多约束。'
+            )
+      );
+    } else if (o.model === 'count') {
+      const valid = o.outside ? t('None', '无') : o.least === o.most ? o.least : o.least + ' – ' + o.most;
+      html += tile(
+        t('Whole-count reconstruction', '整数计数复算'),
+        summary([
+          [t('Possible totals', '可行总数'), valid],
+          [t('Number of feasible integers', '可行整数个数'), o.possible],
+          [t('Nearest integer total', '最近的整数总计'), o.nearestTotal],
+          [t('Reconstructed value', '复算值'), fmt(o.reconstructed, 8) + (o.rate ? '%' : '')],
+        ])
+      );
+      extra.push(
+        t(
+          'Confirm the denominator, excluded observations, weights and any averaging across devices or runs. The integer decision uses decimal arithmetic.',
+          '请核实分母、排除项、权重及跨器件或多次实验的平均。整数判定采用十进制运算。'
+        )
+      );
+    } else if (o.model === 'product') {
+      html += tile(
+        t('Covariance bound', '协方差界限'),
+        summary([
+          [t('Product of the two means', '两个均值的乘积'), fmt(o.centerProduct, 7)],
+          [t('Reported mean product interval', '所报乘积均值区间'), interval(o.reported, 7)],
+          [t('Allowed outer interval', '允许外区间'), interval(o.bounds, 7)],
+          [t('Implied |r| at printed centers', '按显示中心值所需 |r|'), fmt(o.requiredAbsoluteR, 7)],
+          [t('Covariance limit at centers', '按中心值所限协方差'), fmt(o.centerLimit, 7)],
+        ])
+      );
+      extra.push(
+        t(
+          'The inequality follows from Cauchy–Schwarz. Use the same paired observations in the same units. The central correlation is descriptive. The interval test decides the displayed result.',
+          '此不等式来自柯西–施瓦茨不等式。须为相同的配对观测且单位一致。中心值相关系数仅作描述，显示结论按区间判断。'
+        )
+      );
+    } else {
+      html += tile(
+        t('Common MSE interval', '共同 MSE 区间'),
+        table(
+          [t('Constraint', '约束'), t('Lower', '下限'), t('Upper', '上限')],
+          o.constraints.map((x) => [
+            x.id === 'r2' ? 'R²' : x.id.toUpperCase(),
+            fmt(x.lo, 7),
+            fmt(x.hi, 7),
+          ])
+        ) +
+          summary([
+            [t('Intersection', '交集'), o.outside ? t('Empty', '空') : interval([o.lower, o.upper], 7)],
+            [t('R² implied by central MSE', '由中心 MSE 推得的 R²'), fmt(o.impliedR2, 7)],
+          ])
+      );
+      extra.push(
+        t(
+          'Verify identical target rows, scaling and weighting. Fold averages, adjusted R², squared correlation and out-of-sample definitions can differ.',
+          '请核对同一目标行、尺度和权重。交叉验证各折平均、调整 R²、相关系数平方及样本外定义可能有差异。'
+        )
+      );
+    }
+    if (o.rounded)
+      extra.push(
+        t(
+          'Rounding intervals include both ties and follow the final printed digit, including trailing zeros.',
+          '取整区间包含两端的中点，按显示末位确定，末尾的零有意义。'
+        )
+      );
+  }
+  extra.push(
+    t(
+      'Request the original rows and calculation convention before drawing a conclusion about a discrepancy.',
+      '说明差异前应核对原始行和计算约定。'
+    )
+  );
+  return html + notes([], extra) + formula(o.model);
+}
+function acquisitionResult(o) {
+  const freq = (v) => withUnit(v, 'Hz', 6);
+  const rows = [
+    [
+      t('Nyquist limit', '奈奎斯特频率'),
+      freq(o.nyquist),
+      freq(o.upper),
+      status(o.flags.includes('nyquist')),
+    ],
+    [
+      t('One full segment', '一个完整段'),
+      withUnit(o.minimumSeconds, 's', 6),
+      withUnit(o.duration, 's', 6),
+      status(!o.segments),
+    ],
+  ];
+  if (o.rbw !== null)
+    rows.push([
+      t('Window ENBW', '窗口 ENBW'),
+      freq(o.enbw),
+      freq(o.rbw),
+      status(o.flags.includes('rbw')),
+    ]);
+  if (o.low !== null)
+    rows.push([
+      t('One cycle / segment', '一周期 / 段'),
+      freq(o.intrinsic),
+      freq(o.low),
+      status(o.flags.includes('subcycle')),
+    ]);
+  if (o.cutoff !== null)
+    rows.push([
+      t('Analog cutoff', '模拟截止频率'),
+      freq(o.cutoff),
+      freq(o.upper),
+      status(o.flags.includes('cutoff')),
+    ]);
+  const ratio = (100 * o.upper) / o.nyquist;
+  let html = metrics(
+    t('Sampling summary', '采样概况'),
+    [
+      [t('Nyquist', '奈奎斯特频率'), fmt(o.nyquist), 'Hz'],
+      [t('Grid spacing', '网格间隔'), fmt(o.bin), 'Hz'],
+      ['ENBW', fmt(o.enbw), 'Hz'],
+      [t('Full segments', '完整分段'), o.segments, t('Available', '可用')],
+    ],
+    o.window.toUpperCase()
+  );
+  html += tile(
+    t('Frequency coverage', '频率覆盖'),
+    `<div class="coverage"><div class="row"><span>${t('Upper frequency / Nyquist', '频率上限 / 奈奎斯特频率')}</span><b>${fmt(ratio)}%</b></div>
+      <div class="track"><i style="width:${Math.min(100, ratio)}%" class="${ratio > 100 ? 'over' : ''}"></i></div></div>` +
+      table(
+        [t('Criterion', '指标'), t('Reference', '参考值'), t('Reported', '报告值'), t('Check', '核查')],
+        rows
+      ) +
+      overline(
+        t(
+          'Checks assume the stated upper frequency is a direct baseband frequency. Window bandwidth is a reference for comparison.',
+          '假设最高频率为直接测得的基带频率。窗函数带宽仅用作比较参照。'
+        )
+      )
+  );
+  html += tile(
+    t('Record and response', '记录与响应'),
+    summary([
+      [t('Estimated sample count', '估算采样数'), o.available],
+      [t('Whole-record 1/T', '全记录 1/T'), freq(o.recordHz)],
+      [t('Segment 1/T', '分段 1/T'), freq(o.intrinsic)],
+      [t('Window ENBW factor', '窗函数 ENBW 因子'), fmt(o.winFactor, 7)],
+      [t('Single-pole bandwidth from rise time', '由上升时间推得的单极点带宽'), freq(o.bandwidth)],
+    ])
+  );
+  return (
+    html +
+    notes(o.flags, [
+      t(
+        'The segment count assumes a contiguous record, no dropped samples and full windows. Check anti-alias filters and analog calibration separately.',
+        '分段数假设记录连续、无丢样、使用完整窗口。请另核实抗混叠滤波与模拟标定。'
+      ),
+    ]) +
+    formula('acquisition')
+  );
+}
+function results(result, view = {}, compact = false) {
+  const plots = [];
+  function plot(spec) {
+    spec.origin = originName(result.origin);
+    plots.push(spec);
+    return card(spec, plots.length - 1, compact);
+  }
+  const render = {
+    performance: pointResult,
+    spectrum: spectrumResult,
+    traces: traceResult,
+    statistics: statResult,
+    acquisition: acquisitionResult,
+  };
+  const html = render[result.mode](result.output, plot, view);
+  return { html, plots };
+}
+module.exports = { results };

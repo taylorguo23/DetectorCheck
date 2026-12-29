@@ -1,0 +1,36 @@
+{
+  "schema": "detectorcheck.worksheet.v1",
+  "mode": "acquisition",
+  "origin": "demo",
+  "meta": {
+    "label": "",
+    "reference": "",
+    "conditions": "",
+    "notes": "",
+    "source": "model",
+    "file": "",
+    "sheet": "",
+    "digest": "",
+    "edited": ""
+  },
+  "input": {
+    "window": "hann",
+    "samples": "4096",
+    "nfft": "8192",
+    "overlapSamples": "2048",
+    "rate": "10000",
+    "rateUnit": "Hz",
+    "duration": "3",
+    "durationUnit": "s",
+    "lower": "1",
+    "lowerUnit": "Hz",
+    "upper": "6000",
+    "upperUnit": "Hz",
+    "cutoff": "4500",
+    "cutoffUnit": "Hz",
+    "rise": "80",
+    "riseUnit": "µs",
+    "rbw": "1.25",
+    "rbwUnit": "Hz"
+  }
+}

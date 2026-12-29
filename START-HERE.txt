@@ -1,0 +1,54 @@
+DetectorCheck
+Photodetector performance verification for UV, visible and infrared measurements
+
+Extract the ZIP. Open DetectorCheck.html in a current browser. It works offline.
+Only the HTML file is required to run the app.
+
+Getting started
+
+1. The initial screen is a synthetic 850 nm photodiode. Switch the noise basis
+   between supplied ASD and the shot model to see how the estimate changes.
+2. Choose New worksheet to enter independent measurements. Set the units and
+   measurement conditions. Optional fields may remain empty.
+3. Use Open for local JSON worksheets, CSV, TSV, TXT or ordinary XLSX files.
+   Choose the worksheet and verify columns, units and starting row. Stored
+   values may differ from spreadsheet display formats. Formulas are marked.
+4. For a batch, edit a copy of examples/operating-points.csv. Keep the header.
+   Give each physical quantity its matching unit. Open the file in the app,
+   inspect any differences and download all results before selecting one row.
+5. Export saves a JSON worksheet, results CSV or a printable report. Choose
+   Save as PDF in the browser print dialog. SVG is available on plots.
+   Save each workspace before closing. No inputs are automatically stored.
+
+The example files are synthetic. The app works with numerical inputs.
+For paper figures, record how you extracted the values and verify the axes.
+Differences require a check of definitions, calibration and source data.
+The tool cannot establish intent or certify the origin of a measurement.
+
+Further reading
+
+  docs/inputs.md                 Table layouts and unit choices
+  docs/methods.md                Equations, assumptions and limits
+  examples/                      Synthetic worksheets and tables
+
+Keep your own exports private. They may contain original source data.
+For a saved run, open the JSON file to recalculate the worksheet locally.
+
+
+DetectorCheck 光电探测器性能核查
+
+完整解压后，使用新版浏览器打开 DetectorCheck.html。点击右上角“中文”切换语言。
+离线运行仅需这个 HTML 文件，无需安装其他软件。
+
+1. 首页是 850 nm 光电二极管的模拟示例。切换噪声依据，比较输入噪声与散粒噪声模型。
+2. 使用“新建工作表”输入独立数据。请核实单位、面积、偏压、温度和频率。
+3. “打开”支持 JSON 工作表、CSV、TSV、TXT 及普通 XLSX。请选择工作表并核实起始行、
+   列字母和单位。Excel 会读取单元格存储值，公式会被标记。
+4. 批量核查时请复制 examples/operating-points.csv，保留列名并为每个物理量注明单位。
+   打开后可筛选结果。进入单行详情前请先导出所有行。
+5. 可导出 JSON、CSV 和 SVG，或通过浏览器打印为 PDF。关闭前请逐项保存。
+   本工具不会自动存储输入，重新打开 JSON 可复算。
+
+所有示例均为模拟数据。阅读文献时请另外记录数据提取方法和图轴标定。差异可能与口径、
+标定和数据处理有关。仅凭计算无法认定测量来源或个人动机。导出文件可能包含完整原始
+数据，请保存在私有目录。

@@ -1,0 +1,17 @@
+{
+  "name": "detectorcheck",
+  "version": "0.3.0",
+  "description": "Offline photodetector performance verification for UV, visible and infrared measurements",
+  "license": "MIT",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.8"
+  },
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node --test --test-isolation=none",
+    "examples": "node tools/examples.js",
+    "check": "node cli/check.js"
+  }
+}
