@@ -6,7 +6,7 @@ DetectorCheck 适用于紫外、可见光和红外光电探测器。可在实验
 
 ## 离线使用
 
-[下载 ZIP](https://github.com/taylorguo23/DetectorCheck/archive/refs/heads/main.zip) 并完整解压。在新版桌面浏览器中打开 [`dist/DetectorCheck.html`](../dist/DetectorCheck.html)，点击右上角 **中文**。若使用精简离线包，直接打开主目录下的 `DetectorCheck.html`。运行时无需安装软件、登录账户、联网或启动本地服务器。
+[下载离线应用（ZIP）](https://raw.githubusercontent.com/taylorguo23/DetectorCheck/main/dist/DetectorCheck-offline.zip) 并完整解压，在新版桌面浏览器中打开 **DetectorCheck.html**，点击右上角 **中文**。若下载的是源码包，请打开 [`dist/DetectorCheck.html`](../dist/DetectorCheck.html)。运行时无需安装软件、登录账户、联网或启动本地服务器。可查看 [SHA-256 校验值](../dist/SHA256SUMS.txt) 核实下载文件。
 
 如需从源码重新构建，请使用 Node.js 22.8 或更高版本，在项目根目录运行 `node tools/build.js`。构建不需要额外软件包。
 

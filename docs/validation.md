@@ -36,7 +36,16 @@ A prospective evaluation should independently preserve original records, establi
 
 ## Building a distribution
 
-Run `python3 tools/package_release.py` to write `dist/DetectorCheck-offline.zip` with a fresh build, generated examples and an explicit list of public guides and sample files. The package command replaces only its named build products.
+Run `python3 tools/package_release.py` to write `dist/DetectorCheck-offline.zip` with a fresh build, generated examples and an explicit list of public guides. The package command replaces only its named build products.
+
+The repository includes a ready-to-run [HTML file](../dist/DetectorCheck.html) and [offline ZIP](../dist/DetectorCheck-offline.zip). To check these against the [published hashes](../dist/SHA256SUMS.txt), run the following before rebuilding on a system with `sha256sum`.
+
+```sh
+cd dist
+sha256sum --check SHA256SUMS.txt
+```
+
+For a new release, review the archive contents, then regenerate the checksums from inside `dist` with `sha256sum DetectorCheck-offline.zip DetectorCheck.html > SHA256SUMS.txt`. Commit the verified downloads and their hashes together.
 
 1. Test from a clean checkout and build `dist/DetectorCheck.html`. Repeat the build and compare SHA-256.
 2. Check the HTML offline with synthetic data. Bundle the single file with the user guides, synthetic examples and license. Keep exported reports outside the repository and release assets.

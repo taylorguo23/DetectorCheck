@@ -2,7 +2,7 @@
 
 **Photodetector performance verification · UV, visible and infrared**
 
-[Download the ZIP](https://github.com/taylorguo23/DetectorCheck/archive/refs/heads/main.zip) · [中文说明](docs/README.zh-CN.md) · [Input formats](docs/inputs.md) · [Equations and assumptions](docs/methods.md) · [Validation](docs/validation.md)
+**[Download the offline app (ZIP)](https://raw.githubusercontent.com/taylorguo23/DetectorCheck/main/dist/DetectorCheck-offline.zip)** · [Checksums](dist/SHA256SUMS.txt) · [中文说明](docs/README.zh-CN.md) · [Input formats](docs/inputs.md) · [Equations](docs/methods.md) · [Validation](docs/validation.md)
 
 DetectorCheck helps you check a device result before using it in a manuscript, comparing it with another detector or planning a measurement. Enter one operating point, inspect a spectrum, compare two traces or review multiple devices in a table. Calculations run locally in your browser or through a command line.
 
@@ -10,8 +10,8 @@ DetectorCheck helps you check a device result before using it in a manuscript, c
 
 ## Try it offline
 
-1. Choose **Code → Download ZIP** on GitHub and extract the folder.
-2. Open [`dist/DetectorCheck.html`](dist/DetectorCheck.html) in a current desktop browser. In the smaller offline package, open `DetectorCheck.html` in the top folder.
+1. Download and extract **DetectorCheck-offline.zip** using the link above.
+2. Open **DetectorCheck.html** in a current desktop browser. If you downloaded the source using **Code → Download ZIP**, open [`dist/DetectorCheck.html`](dist/DetectorCheck.html) instead.
 3. Try the synthetic photodiode example below. Choose **New worksheet** for your own data or **Open** to import a table.
 
 The app works offline in English and Chinese. The HTML file is self-contained. No installation, account or local server is needed.
