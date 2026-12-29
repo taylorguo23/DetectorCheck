@@ -1,6 +1,6 @@
 {
   "name": "detectorcheck",
-  "version": "0.3.0",
+  "version": "0.4.0-preview.1",
   "description": "Offline photodetector performance verification for UV, visible and infrared measurements",
   "license": "MIT",
   "private": true,

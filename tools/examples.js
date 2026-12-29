@@ -1,12 +1,12 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { variations, example, operatingPoints } = require('../src/examples');
+const { variations, exampleKeys, example, operatingPoints } = require('../src/examples');
 
 function examples() {
   const files = {};
-  for (const [mode, keys] of Object.entries(variations)) {
-    for (const k of keys) {
+  for (const mode of Object.keys(variations)) {
+    for (const k of exampleKeys(mode)) {
       const sheet = example(mode, k);
       files[k + '.json'] = JSON.stringify(sheet, null, 2) + '\n';
       if (sheet.input.data) files[k + '.csv'] = sheet.input.data.replace(/\r\n?/g, '\n').trimEnd() + '\n';

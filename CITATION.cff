@@ -5,7 +5,7 @@ repository-code: "https://github.com/taylorguo23/DetectorCheck"
 type: software
 authors:
   - name: DetectorCheck contributors
-version: "0.3.0"
+version: "0.4.0-preview.1"
 license: MIT
 abstract: "Local photodetector performance verification for ultraviolet, visible and infrared measurements."
 keywords:

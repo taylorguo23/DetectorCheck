@@ -4,6 +4,14 @@ Photodetector performance verification for UV, visible and infrared measurements
 Extract the ZIP. Open DetectorCheck.html in a current browser. It works offline.
 Only the HTML file is required to run the app.
 
+Local preview 0.4.0-preview.1
+Choose Performance → Examples → Shared calibration and uncertainty to compare
+independent and correlated inputs. Try the missing-noise example to see which
+parts of the D* check still require measurement records.
+Seven new demonstrations and their interpretation are in docs/preview.md.
+Open docs/search-experiment.html to explore how window selection changes
+correlation in independent simulated traces. No input files are needed.
+
 Getting started
 
 1. The initial screen is a synthetic 850 nm photodiode. Switch the noise basis
@@ -36,6 +44,11 @@ For a saved run, open the JSON file to recalculate the worksheet locally.
 
 
 DetectorCheck 光电探测器性能核查
+
+本地预览版 0.4.0-preview.1。打开“性能 → 示例 → 共同标定与不确定度”，
+可比较独立输入和相关输入。选择“缺少噪声数据的 D*”，可查看哪些结论仍需
+原始测量记录。七个新增示例及解释见 docs/preview.md。
+打开 docs/search-experiment.html 可交互查看搜索对独立模拟信号相关性的影响。
 
 完整解压后，使用新版浏览器打开 DetectorCheck.html。点击右上角“中文”切换语言。
 离线运行仅需这个 HTML 文件，无需安装其他软件。

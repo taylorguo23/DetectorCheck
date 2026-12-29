@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,10 @@ def digest(content):
 
 def bundle():
     subprocess.run(["node", "tools/build.js"], cwd=ROOT, check=True)
+    subprocess.run([
+        sys.executable, "tools/search_demo.py", "--csv", "dist/search-scores.csv",
+        "--html", "dist/search-experiment.html",
+    ], cwd=ROOT, check=True)
     js = """
         const {examples}=require('./tools/examples');
         const {U}=require('./src/base');
@@ -24,9 +29,12 @@ def bundle():
     """
     generated = json.loads(subprocess.check_output(["node", "-e", js], cwd=ROOT))
     static = [
-        "START-HERE.txt", "LICENSE", "docs/methods.md", "docs/inputs.md",
+        "START-HERE.txt", "LICENSE", "docs/methods.md", "docs/inputs.md", "docs/preview.md",
     ]
     public = {name: (ROOT / name).read_bytes() for name in static}
+    for name in ("search-scores.csv", "search-experiment.html"):
+        public["docs/" + name] = (ROOT / "dist" / name).read_bytes()
+    public["docs/preview.md"] = public["docs/preview.md"].replace(b"(../dist/search-", b"(search-")
     public["DetectorCheck.html"] = (ROOT / "dist/DetectorCheck.html").read_bytes()
     public["VERSION.txt"] = ("DetectorCheck " + generated["version"] + "\n").encode()
     for name, body in generated["examples"].items():

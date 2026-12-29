@@ -2,7 +2,7 @@
 const { InputError, check, missing, number } = require('./base');
 const { modes, VERSION, blank, loadSheet, run, tidyCSV } = require('./engine');
 const { batchView } = require('./batch_view');
-const { example, variations, operatingPoints } = require('./examples');
+const { example, exampleKeys, operatingPoints } = require('./examples');
 const { t, esc, icon, fmt, setLanguage, modeLabel, originName, sourceName, summary } = require('./view');
 const { title, form, preview, description, exampleName, opts } = require('./forms');
 const { results } = require('./results');
@@ -79,15 +79,15 @@ function quickSummary() {
     if (mode === 'traces')
       v =
         s.method === 'residual'
-          ? t('Residual r  ', '残差 r  ') +
+          ? (s.trials > 1 ? t('Selected r  ', '选中 r  ') : t('Residual r  ', '残差 r  ')) +
             (Math.abs(s.residualR) < 1 && Math.abs(s.residualR) > 0.9999999 ? '≈ ' : '') +
             fmt(s.residualR, 7)
           : s.matches + ' / ' + s.count + t(' matches', ' 对相符');
     if (mode === 'statistics')
       v =
-        s.outside === null
+        s.conflict === null
           ? s.n + t(' rows', ' 行')
-          : s.outside
+          : s.conflict
             ? t('Check constraints', '核对约束')
             : t('No conflict found', '未见冲突');
   }
@@ -147,11 +147,13 @@ function renderChrome() {
 }
 function renderForm() {
   const details = $('metadata')?.open,
+    budget = $('budget')?.open,
     peek = document.querySelector('#preview details')?.open;
   const content = form(current());
   $('fields').innerHTML = content.html;
   labels = content.labels;
   if (details) $('metadata').open = true;
+  if (budget && $('budget')) $('budget').open = true;
   if (peek && document.querySelector('#preview details'))
     document.querySelector('#preview details').open = true;
 }
@@ -658,7 +660,7 @@ function handleAction(el) {
           '选择模拟演示。可恢复上一份工作表。'
         ) +
         '</p>' +
-        variations[mode]
+        exampleKeys(mode)
           .map((k) => menuItem('demo', exampleName(k), modeLabel(mode), mode, 'data-case="' + k + '"'))
           .join('') +
         (mode === 'performance'

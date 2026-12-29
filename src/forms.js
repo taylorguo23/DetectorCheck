@@ -1,6 +1,7 @@
 'use strict';
 const { U, missing } = require('./base');
 const { sources } = require('./compare');
+const { budgetKeys } = require('./uncertainty');
 const { t, esc, icon, table, sourceName } = require('./view');
 const { parseTable, colName } = require('./tables');
 const description = (mode) =>
@@ -31,6 +32,13 @@ const title = (mode) =>
 const exampleName = (k) =>
   ({
     diode: t('Photodiode at 850 nm', '850 nm 光电二极管'),
+    'missing-noise': t('D* with missing noise data', '缺少噪声数据的 D*'),
+    calibration: t('Shared calibration and uncertainty', '共同标定与不确定度'),
+    'sparse-noise': t('Four points on a 1/f spectrum', '1/f 谱的四个点'),
+    controls: t('Short windows on unrelated traces', '无关曲线的短窗口搜索'),
+    'three-devices': t('Three devices and a rounded SD', '三个器件与取整标准差'),
+    'one-extreme': t('One extreme and an ambiguous ±', '单个极值与含义不明的 ±'),
+    pairings: t('Only two possible pairings', '只有两种配对'),
     frequency: t('Noise versus frequency', '噪声频谱'),
     wavelength: t('Responsivity versus wavelength', '响应度光谱'),
     residual: t('Reversed signals', '反向信号'),
@@ -257,6 +265,25 @@ ${esc(s.data)}</textarea>
         )
       )
     );
+    const [optical, sn, sa] = budgetKeys(s.signalMode);
+    const sig = s.signalMode === 'eqe' ? 'EQE' : 'R';
+    const hasBudget = [optical, sn, sa, 'uAreaPct', 'uNoisePct', 'uLambdaPct'].some((k) => !missing(s[k]));
+    const percent = (key, label) => field(key, label, { suffix: '%', placeholder: optional });
+    const corr = (key, label) => field(key, label, { placeholder: '0' });
+    blocks.push(
+      '<details class="group metadata" id="budget"' + (hasBudget ? ' open' : '') +
+      '><summary>' + icon('performance') + t('Measurement uncertainty', '测量不确定度') + '</summary>' +
+      hint(t('Enter relative standard uncertainties (k = 1) for the effective values. Leave unknowns blank. Use zero only for known exact inputs.',
+        '请填入各量的相对标准不确定度（k = 1）。未知时留空，仅对已知精确量填零。')) +
+      dual(percent(optical, 'u(' + sig + ')'), percent('uNoisePct', t('u(Noise ASD)', 'u(噪声幅度谱密度)'))) +
+      dual(percent('uAreaPct', t('u(Active area)', 'u(有效面积)')), percent('uLambdaPct', t('u(Wavelength)', 'u(波长)'))) +
+      hint(t('For R derived from current and power, enter their combined uncertainty in R. For PSD, enter uncertainty after conversion to ASD.',
+        '若 R 来自电流和光功率，请填写合成后的 R 不确定度。功率谱密度应先换算成幅度谱密度，再填写后者的不确定度。')) +
+      dual(corr(sn, 'ρ(' + sig + ', iₙ)'), corr(sa, 'ρ(' + sig + ', A)')) +
+      hint(t('Optional correlations from −1 to 1. Other correlations and blanks are zero. Use a shared calibration only when documented.',
+        '相关系数可选，范围为 −1 至 1。其他相关系数及未填的系数按零处理。共同标定需有记录支持。')) +
+      '</details>'
+    );
   }
   if (sheet.mode === 'spectrum') {
     const hz = s.sweep === 'frequency',
@@ -374,6 +401,13 @@ ${esc(s.data)}</textarea>
         field('span', t('Window length in pairs', '窗口内数据对数'), {
           placeholder: t('Whole overlap', '整个重叠区间'),
         }),
+        field('controlCols', t('Control columns for B', 'B 的对照列'), {
+          placeholder: t('Optional, e.g. C, D, E', '可选，例如 C, D, E'),
+        }),
+        hint(t(
+          'Use up to eight independent recordings on B’s grid. Match acquisition settings and processing. Each repeats the same search against A.',
+          '最多输入八列独立记录，须与 B 的网格、采集设置及处理方式一致。每列都将对 A 重复相同搜索。'
+        )),
         hint(
           t(
             'Index units. A blank length uses the full overlap at each lag with at least 60% of the shorter interior. A fixed length slides one pair at a time. Minimum 12 pairs.',
@@ -453,8 +487,8 @@ ${esc(s.data)}</textarea>
         dual(field('mean', t('Mean', '均值')), field('sd', t('Standard deviation', '标准差'))),
         hint(
           t(
-            'Use observed endpoints and SD. Standard error, instrument limits and confidence intervals have different meanings.',
-            '使用实测极值及标准差。标准误、仪器量程和置信区间的含义不同。'
+            'Enter at least one observed extreme. Leave an unknown endpoint blank. The result compares SD and standard error interpretations of the same ± value.',
+            '至少输入一个实测极值，未报告的另一端请留空。结果将分别按标准差和均值标准误核查同一个 ± 数值。'
           )
         )
       );

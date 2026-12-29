@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-0RyWIe8JAeSlvr+fFwysmAnWhfVNBBYRDgaRKCyEPeY='; style-src 'unsafe-inline'; img-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-w3YsrEIJdetNI7/gUdFMjFi1k/oecge6SYsPqSL1r50='; style-src 'unsafe-inline'; img-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'">
   <title>DetectorCheck · Photodetector performance verification</title>
   <style>:root {
   color-scheme: light;
@@ -1305,6 +1305,52 @@ dialog header h2 {
     content: '相对差   ';
   }
 }
+@media screen and (max-width: 540px) {
+  .readings table,
+  .readings tbody {
+    display: block;
+    white-space: normal;
+  }
+  .readings thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(100%);
+  }
+  .readings tbody tr {
+    display: block;
+    padding: 0.6rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .readings tbody th,
+  .readings tbody td {
+    border: 0;
+    padding: 0.15rem 0;
+  }
+  .readings tbody th {
+    display: block;
+    font-weight: 630;
+    margin-bottom: 0.18rem;
+  }
+  .readings tbody td {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.16rem 0.7rem;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .readings td::before {
+    content: attr(data-title);
+    text-align: left;
+    font-size: 0.85rem;
+    color: var(--dim);
+  }
+  .readings td > span {
+    margin-left: auto;
+    overflow-wrap: anywhere;
+  }
+}
 @media (max-width: 375px) {
   .mast .actions {
     gap: 0.16rem;
@@ -2143,10 +2189,83 @@ function distribution(s) {
 module.exports = { distribution };
 
 })(library["./distribution"],load);
+library["./uncertainty"]={exports:{}};
+((module,require)=>{
+'use strict';
+const { check, missing, number, sane } = require('./base');
+
+// Effective relative standard uncertainties. A common calibration can
+// enter two quantities. The optical base S is the direct EQE input when
+// converting EQE to R, or the effective responsivity in every other route.
+const budgetDefaults = {
+  uResponsePct: '', uEqePct: '', uNoisePct: '', uAreaPct: '', uLambdaPct: '',
+  rhoRN: '', rhoRA: '', rhoEN: '', rhoEA: '',
+};
+function budgetKeys(mode) {
+  return mode === 'eqe' ? ['uEqePct', 'rhoEN', 'rhoEA'] : ['uResponsePct', 'rhoRN', 'rhoRA'];
+}
+function uncertainty(s, values) {
+  const [optical, sn, sa] = budgetKeys(s.signalMode);
+  const inputs = [optical, 'uNoisePct', 'uAreaPct', 'uLambdaPct', sn, sa];
+  if (inputs.every((k) => missing(s[k]))) return null;
+  const u = (key) => number(s[key], key, { min: 0, optional: true });
+  const rho = (key) => number(s[key], key, { min: -1, max: 1, optional: true }) ?? 0;
+  const signal = u(optical), noise = u('uNoisePct'), area = u('uAreaPct'), lambda = u('uLambdaPct');
+  const rn = rho(sn), ra = rho(sa);
+  for (const [key, r, other] of [[sn, rn, noise], [sa, ra, area]]) {
+    check(r === 0 || (signal > 0 && other > 0), key,
+      'A nonzero correlation needs positive uncertainties for both quantities.',
+      '非零相关系数要求两个量的不确定度均为正值。');
+  }
+  const norm = rn ** 2 + ra ** 2;
+  check(norm <= 1 + 8 * Number.EPSILON, sa,
+    'The squared correlations must sum to at most 1 when noise and area are independent.',
+    '噪声与面积独立时，两个相关系数的平方和不能大于 1。');
+  const eqeInput = s.signalMode === 'eqe';
+  const point = (key, pct) => {
+    if (values[key] === null || pct === null) return null;
+    const absolute = sane(values[key] * (pct / 100), optical, pct > 0);
+    return { relativePct: pct, absolute };
+  };
+  // Use a sum of squares, including the residual uncorrelated component
+  // of S. This avoids subtracting nearly equal variances at cancellation.
+  function propagation(needNoise, needArea, needLambda, withCorrelation) {
+    if (signal === null || (needNoise && noise === null) || (needArea && area === null)
+        || (needLambda && lambda === null)) return null;
+    const r = needNoise && withCorrelation ? rn : 0;
+    const a = needArea && withCorrelation ? ra : 0;
+    return Math.hypot(
+      signal * Math.sqrt(Math.max(0, 1 - (r ** 2 + a ** 2))),
+      signal * r - (needNoise ? noise : 0),
+      signal * a + (needArea ? area / 2 : 0),
+      needLambda ? lambda : 0
+    );
+  }
+  const out = {};
+  for (const [key, n, a, l] of [
+    ['response', false, false, eqeInput],
+    ['eqe', false, false, !eqeInput],
+    ['nep', true, false, eqeInput],
+    ['detectivity', true, true, eqeInput],
+  ]) {
+    const result = point(key, propagation(n, a, l, true));
+    out[key] = result && { ...result, independentPct: propagation(n, a, l, false) };
+  }
+  return {
+    opticalQuantity: eqeInput ? 'eqe' : 'response',
+    rhoSignalNoise: rn, rhoSignalArea: ra,
+    standardPct: { signal, noise, area, wavelength: lambda },
+    metrics: out,
+  };
+}
+module.exports = { budgetDefaults, budgetKeys, uncertainty };
+
+})(library["./uncertainty"],load);
 library["./physics"]={exports:{}};
 ((module,require)=>{
 'use strict';
 const { C, check, pick, missing, number, qty, sane, finiteTree, tolerance, compare } = require('./base');
+const { uncertainty } = require('./uncertainty');
 const optional = { optional: true, positive: true };
 const eqePercent = (r, lambda) => ((r * C.h * C.c) / (C.q * lambda)) * 100;
 const fromEQE = (percent, lambda) => ((percent / 100) * C.q * lambda) / (C.h * C.c);
@@ -2302,9 +2421,16 @@ function performance(s) {
     }
     comparisons.push(compare(key, values[key], reported, tol));
   }
-  const claim = comparisons.find((x) => x.key === 'detectivity');
-  const impliedASD = claim ? (r * Math.sqrt(area)) / claim.reported : null;
-  const impliedArea = claim ? ((claim.reported * noise) / r) ** 2 : null;
+  // Invert a reported D* only on the inputs each equation needs. Neither
+  // inferred value may enter the forward calculation or count as a check.
+  const claim = [...comparisons, ...unavailable].find((x) => x.key === 'detectivity');
+  const impliedASD = claim && area !== null
+    ? sane((r * Math.sqrt(area)) / claim.reported, 'reported_detectivity', true) : null;
+  const impliedArea = claim && noise !== null
+    ? sane(((claim.reported * noise) / r) ** 2, 'reported_detectivity', true) : null;
+  const state = comparisons.some((x) => x.outside)
+    ? 'review'
+    : unavailable.length ? 'incomplete' : comparisons.length ? 'within' : 'calculated';
   const shotD = shotASD > 0 ? metrics(r, shotASD, area).detectivity : null;
   const thermalD = thermalASD > 0 ? metrics(r, thermalASD, area).detectivity : null;
   return finiteTree({
@@ -2312,6 +2438,7 @@ function performance(s) {
     source,
     noiseMode: nm,
     values,
+    uncertainty: uncertainty(s, values),
     signal: { net, illuminated, power, irradiance, overlap, eqeInput },
     conditions: { dark, area, wavelength, bias, temperature, shunt, frequency },
     noise,
@@ -2326,6 +2453,8 @@ function performance(s) {
     impliedArea,
     comparisons,
     unavailable,
+    state,
+    reportedD: claim?.reported ?? null,
     tolerancePct: tol,
     flags,
   });
@@ -2426,7 +2555,7 @@ library["./stats"]={exports:{}};
 
 // The bounds below concern published summaries of the same unweighted rows.
 // They are mathematical conditions, never estimates of intent or likelihood.
-const { check, pick, number, decimal, finiteTree } = require('./base');
+const { check, pick, number, decimal, finiteTree, missing } = require('./base');
 function size(s) {
   return number(s.n, 'n', { integer: true, min: 2, max: 10000000 });
 }
@@ -2455,56 +2584,133 @@ function bound(s, key, opts = {}) {
 function disjoint(low, high, scale = 0) {
   return low > high + 1e-12 * Math.max(Math.abs(low), Math.abs(high), scale, 1e-300);
 }
+// Keep printed endpoints and half-digit ties exact while subtracting a common
+// offset. Each decimal denominator divides the largest power of ten here.
+function locations(s, keys, rounded) {
+  const values = keys.map((key) => {
+    bound(s, key); // Apply the same printed-precision limits as the other checks.
+    return decimal(s[key], key);
+  });
+  const base = values.reduce((a, x) => x.scale > a ? x.scale : a, 1n);
+  const bounds = values.map(({ num, step, scale }) => {
+    const half = rounded ? step : 0n;
+    return [(2n * num - half) * (base / scale), (2n * num + half) * (base / scale)];
+  });
+  return { bounds, scale: base * 2n };
+}
+const minInt = (a, b) => a < b ? a : b;
+const maxInt = (a, b) => a > b ? a : b;
+function spreadResult(result, lowSS, highSS, reference) {
+  const { n, den, reportedSD: [s0, s1] } = result;
+  function checkDivisor(divisor) {
+    const a = Math.sqrt(lowSS / divisor), b = Math.sqrt(highSS / divisor);
+    return {
+      bounds: [a, b],
+      outside: disjoint(Math.max(s0, a), Math.min(s1, b), reference),
+    };
+  }
+  const interpretations = {
+    sample: checkDivisor(n - 1),
+    population: checkDivisor(n),
+    sem: checkDivisor(n * (n - 1)),
+  };
+  const chosen = den === n ? interpretations.population : interpretations.sample;
+  return {
+    ...result, interpretations, sdBounds: chosen.bounds, jointSDBounds: chosen.bounds,
+    outside: chosen.outside, reason: chosen.outside ? 'sd' : 'range',
+  };
+}
+function oneExtreme(s, result, key) {
+  const { n, rounded } = result;
+  const { bounds: [[a, b], [m, M]], scale } = locations(s, [key, 'mean'], rounded);
+  const lowerEnd = key === 'minimum';
+  const value = (x) => Number(x) / Number(scale);
+  result.extremes = key;
+  result.meanBounds = lowerEnd ? [value(a), null] : [null, value(b)];
+  const low = value(maxInt(0n, lowerEnd ? m - b : a - M));
+  const high = value(lowerEnd ? M - a : b - m);
+  if (high < 0) return { ...result, outside: true, reason: 'mean' };
+  // The other n−1 values are equal at minimum variance. At the upper
+  // limit, n−1 values equal the given endpoint and one absorbs the rest.
+  return spreadResult(result, n * low ** 2 / (n - 1), n * (n - 1) * high ** 2, high);
+}
+function twoExtremes(s, result) {
+  const { n } = result;
+  const N = BigInt(n);
+  const { bounds: [[a, b], [c, d], [m, M]], scale } =
+    locations(s, ['minimum', 'maximum', 'mean'], result.rounded);
+  check(d >= a, 'maximum', 'The maximum must be at least the minimum.', '最大值须不小于最小值。');
+  const value = (x) => Number(x) / Number(N * scale);
+  const least = (N - 1n) * a + maxInt(c, a);
+  const most = (N - 1n) * d + minInt(b, d);
+  result.meanBounds = [value(least), value(most)];
+  // lo and hi bound the sum, in units of the common decimal grid.
+  const span = d - a;
+  let lo = maxInt(least, N * m), hi = minInt(most, N * M);
+  if (lo > hi) {
+    // A decimal rendering of a computed mean such as 1/3 can lie just
+    // outside an exact endpoint. Use the range, never the absolute offset,
+    // for the same small roundoff guard used by the other moment checks.
+    if (result.rounded || (lo - hi) * 1000000000000n > N * span)
+      return { ...result, outside: true, reason: 'mean' };
+    lo = hi = minInt(most, maxInt(least, N * m));
+  }
+  if (!span) return spreadResult(result, 0, 0, 0);
+  // Choose the permitted mean nearest the midpoint of the inner endpoints.
+  // Work with twice the sum to keep half-unit ties on the decimal grid.
+  const center = maxInt(2n * lo, minInt(2n * hi, N * (b + c)));
+  const left = value(maxInt(0n, center - 2n * N * b)) / 2;
+  const right = value(maxInt(0n, 2n * N * c - center)) / 2;
+  // Neither endpoint can be more than (n−1) times as far from the
+  // mean as the other. Make both distances minimally feasible together.
+  const p = Math.max(left, right / (n - 1));
+  const q = Math.max(right, left / (n - 1));
+  const lowSS = p ** 2 + q ** 2 + (n === 2 ? 0 : (p - q) ** 2 / (n - 2));
+  // For a fixed sum t above the lower support, the maximizing sample
+  // contains k upper endpoints and at most one interior point. Between
+  // consecutive multiples of span its squared deviation sum is convex.
+  function upperAt(t) {
+    const k = Number(t / span);
+    if (k >= n) return 0;
+    return k * value(N * span - t) ** 2 + (n - k - 1) * value(t) ** 2
+      + value(N * (t % span) - t) ** 2;
+  }
+  const start = lo - N * a, end = hi - N * a;
+  let highSS = Math.max(upperAt(start), upperAt(end));
+  const first = (start + span - 1n) / span, last = end / span;
+  if (first <= last) {
+    // At an interior breakpoint the objective is proportional to k(n−k).
+    const k = minInt(last, maxInt(first, N / 2n));
+    highSS = Math.max(highSS, upperAt(k * span));
+  }
+  const out = spreadResult(result, lowSS, highSS, value(N * span));
+  if (result.rounded) {
+    // Preserve the v0.3 outer support envelope for existing worksheet
+    // consumers. It does not force both endpoint deviations to use the
+    // same mean. The headline and interpretations use the joint limits.
+    const L = value(maxInt(0n, lo - N * b));
+    const H = value(maxInt(0n, N * c - hi));
+    const peak = maxInt(2n * lo, minInt(2n * hi, N * (a + d)));
+    const x = value(peak - 2n * N * a) / 2, y = value(2n * N * d - peak) / 2;
+    out.sdBounds = [Math.sqrt((L ** 2 + H ** 2) / result.den), Math.sqrt(n * x * y / result.den)];
+  }
+  return out;
+}
 function rangeStats(s) {
   const n = size(s),
     den = n - (kind(s) === 'sample' ? 1 : 0),
     rounded = roundMode(s);
-  const [l0, l1] = bound(s, 'minimum'),
-    [h0, h1] = bound(s, 'maximum');
+  const haveMin = !missing(s.minimum), haveMax = !missing(s.maximum);
+  check(haveMin || haveMax, 'minimum', 'Enter at least one observed extreme.', '请至少输入一个实测极值。');
   const [m0, m1] = bound(s, 'mean'),
     [s0, s1] = bound(s, 'sd', { min: 0 });
-  check(h1 >= l0, 'maximum', 'The maximum must be at least the minimum.', '最大值须不小于最小值。');
-  const meanBounds = [l0 + (h0 - l0) / n, h1 - (h1 - l1) / n];
-  const lo = Math.max(meanBounds[0], m0),
-    hi = Math.min(meanBounds[1], m1);
-  const scale = Math.max(Math.abs(l0), Math.abs(h1), Math.abs(m0), Math.abs(m1));
   const result = {
-    n,
-    den,
-    rounded,
-    meanBounds,
-    reportedMean: [m0, m1],
-    reportedSD: [s0, s1],
-    sdBounds: null,
+    n, den, rounded, extremes: 'both',
+    reportedMean: [m0, m1], reportedSD: [s0, s1],
+    sdBounds: null, jointSDBounds: null, interpretations: null,
   };
-  if (disjoint(lo, hi, scale)) return { ...result, outside: true, reason: 'mean' };
-  let minV = 0,
-    maxV = 0;
-  if (rounded) {
-    // Enlarge the support and use the two required extremes for a lower bound.
-    const m = Math.min(hi, Math.max(lo, (l0 + h1) / 2));
-    minV = (Math.max(0, lo - l1) ** 2 + Math.max(0, h0 - hi) ** 2) / den;
-    maxV = (n * Math.max(0, (m - l0) * (h1 - m))) / den;
-  } else if (h1 > l0) {
-    // One observed min and max, n-2 equal interior observations at minimum SD.
-    // At maximum SD all but (at most) one observation lie at an endpoint.
-    const span = h1 - l0;
-    check(
-      span > 64 * Number.EPSILON * scale,
-      'minimum',
-      'Rescale or center these nearly equal coordinates first.',
-      '请先平移或缩放过于接近的数值。'
-    );
-    const z = Math.max(1 / n, Math.min(1 - 1 / n, (m0 - l0) / span));
-    const k = Math.floor(n * z),
-      f = n * z - k;
-    minV = ((z * z + (1 - z) ** 2 + (n > 2 ? (2 * z - 1) ** 2 / (n - 2) : 0)) * span * span) / den;
-    maxV = ((k * (1 - z) ** 2 + (n - k - 1) * z * z + (f - z) ** 2) * span * span) / den;
-  }
-  const a = Math.sqrt(Math.max(0, minV)),
-    b = Math.sqrt(Math.max(0, maxV));
-  const outside = disjoint(Math.max(s0, a), Math.min(s1, b), Math.abs(h1 - l0));
-  return { ...result, sdBounds: [a, b], outside, reason: outside ? 'sd' : 'range' };
+  if (!haveMin || !haveMax) return oneExtreme(s, result, haveMin ? 'minimum' : 'maximum');
+  return twoExtremes(s, result);
 }
 function countStats(s) {
   const n = size(s),
@@ -2546,8 +2752,20 @@ function productStats(s) {
   const centerProduct = number(s.mx) * number(s.my);
   const gap = number(s.mz) - centerProduct;
   const centerLimit = f * number(s.sx) * number(s.sy);
+  // Two centered observations form a pair of opposites. With two rows
+  // there are only two possible relative orderings, including if an SD
+  // vanishes. Retain the legacy outer-envelope result for existing readers.
+  let pairing = null;
+  if (n === 2) {
+    const low = Math.min(...ends), high = Math.max(...ends), minCov = f * sx[0] * sy[0];
+    const opposite = [low - limit, high - minCov], same = [low + minCov, high + limit];
+    const misses = ([a, b]) =>
+      disjoint(Math.max(a, z[0]), Math.min(b, z[1]), Math.abs(centerProduct) + limit);
+    pairing = { opposite, same, outside: misses(opposite) && misses(same) };
+  }
   return {
     n,
+    pairing,
     rounded: roundMode(s),
     f,
     centerProduct,
@@ -2595,16 +2813,15 @@ function regressionStats(s) {
 const { distribution } = require('./distribution');
 function statistics(s) {
   const model = pick(s.model, ['range', 'count', 'product', 'regression', 'histogram'], 'model');
-  return finiteTree({
-    model,
-    ...{
-      range: rangeStats,
-      count: countStats,
-      product: productStats,
-      regression: regressionStats,
-      histogram: distribution,
-    }[model](s),
-  });
+  const result = {
+    range: rangeStats,
+    count: countStats,
+    product: productStats,
+    regression: regressionStats,
+    histogram: distribution,
+  }[model](s);
+  const conflict = result.pairing?.outside || result.outside;
+  return finiteTree({ model, conflict, ...result });
 }
 module.exports = { statistics, rangeStats, countStats, productStats, regressionStats, bound };
 
@@ -2627,6 +2844,16 @@ const {
 } = require('./base');
 const { metrics, eqePercent, fromEQE } = require('./physics');
 const { selected, cell, strictX } = require('./tables');
+// Under a power law between positive PSD samples, the integral equals
+// log(f1/f0) times the logarithmic mean of f*PSD. This also covers 1/f.
+function powerLawArea(f0, f1, S0, S1) {
+  const g0 = f0 * S0, g1 = f1 * S1;
+  const a = Math.min(g0, g1), b = Math.max(g0, g1);
+  const width = Math.log1p((f1 - f0) / f0);
+  if (a === b) return width * a;
+  const logRatio = b < 2 * a ? Math.log1p((b - a) / a) : Math.log(b) - Math.log(a);
+  return width * ((b - a) / logRatio);
+}
 function spectrum(s) {
   const hz = pick(s.sweep, ['frequency', 'wavelength'], 'sweep') === 'frequency';
   const psd = hz && pick(s.density, ['asd', 'psd'], 'density') === 'psd';
@@ -2682,7 +2909,7 @@ function spectrum(s) {
     previousPSD = null,
     worstD = null,
     worstCross = null;
-  const integral = [],
+  const integral = [], logIntegral = [],
     gaps = [],
     points = [];
   for (const row of rows) {
@@ -2718,7 +2945,13 @@ function spectrum(s) {
       worstCross = { ...qc, row: row.row, x: point.x };
     if (prev !== null) {
       gaps.push(x - prev);
-      if (hz) integral.push(((x - prev) * (previousPSD + noise * noise)) / 2);
+      if (hz) {
+        point.intervalFromRow = points.at(-1).row;
+        point.linearPower = ((x - prev) * (previousPSD + noise * noise)) / 2;
+        point.powerLawPower = powerLawArea(prev, x, previousPSD, noise * noise);
+        integral.push(point.linearPower);
+        logIntegral.push(point.powerLawPower);
+      }
     }
     prev = x;
     previousPSD = hz ? noise * noise : null;
@@ -2738,6 +2971,19 @@ function spectrum(s) {
           value: points[0][key],
         });
   const rms = hz ? sane(Math.sqrt(sum(integral)), 'yCol', true) : null;
+  let interpolation = null;
+  if (hz) {
+    const powerLawRMS = sane(Math.sqrt(sum(logIntegral)), 'yCol', true);
+    const change = (p) => Math.abs(p.powerLawPower - p.linearPower);
+    // Retain the earliest interval when differences agree within roundoff.
+    const sensitive = points.slice(1).reduce((best, p) =>
+      change(p) > change(best) * (1 + 1e-12) ? p : best);
+    interpolation = {
+      powerLawRMS, deltaPct: 100 * (powerLawRMS / rms - 1),
+      mostSensitive: change(sensitive) > 1e-12 * Math.max(rms ** 2, powerLawRMS ** 2)
+        ? { first: sensitive.intervalFromRow, last: sensitive.row, deltaPower: change(sensitive) } : null,
+    };
+  }
   return finiteTree({
     sweep: s.sweep,
     area,
@@ -2747,6 +2993,7 @@ function spectrum(s) {
     points,
     flags,
     rms,
+    interpolation,
     columns,
     range: [points[0].x, points.at(-1).x],
     xUnit: hz ? 'Hz' : 'nm',
@@ -2774,8 +3021,11 @@ const budget = { windows: 250000, pairs: 24000000 };
 const signed = {};
 // Each channel may have its own coordinate and trailing empty padding. We
 // preserve the original row numbers. No resampling, sorting or gap filling.
-function tracks(s) {
-  const { columns, rows } = selected(s, ['aCol', 'bCol'], ['aX', 'bX']);
+function tracks(s, labels) {
+  const keys = labels.map((_, i) => 'control' + (i + 1));
+  const mapped = { ...s };
+  keys.forEach((key, i) => { mapped[key] = labels[i]; });
+  const { columns, rows } = selected(mapped, ['aCol', 'bCol', ...keys], ['aX', 'bX']);
   function read(key, xKey) {
     const hasX = Object.hasOwn(columns, xKey);
     const track = [];
@@ -2783,13 +3033,17 @@ function tracks(s) {
     while (end && missing(rows[end - 1][key]) && (!hasX || missing(rows[end - 1][xKey]))) end--;
     check(end >= 2, key, 'Select two or more values in each trace.', '每条曲线至少需要两个数值。');
     for (const row of rows.slice(0, end)) {
-      const x = hasX ? cell(s, row, xKey, signed) : null;
+      const x = hasX ? cell(mapped, row, xKey, signed) : null;
       if (hasX) strictX(x, track.at(-1)?.x, xKey, row.row);
-      track.push({ row: row.row, v: cell(s, row, key, signed), text: row[key], x });
+      track.push({ row: row.row, v: cell(mapped, row, key, signed), text: row[key], x });
     }
     return track;
   }
-  return { columns, a: read('aCol', 'aX'), b: read('bCol', 'bX') };
+  const a = read('aCol', 'aX'), b = read('bCol', 'bX');
+  const controls = keys.map((key) => read(key, 'bX'));
+  check(controls.every((x) => x.length === b.length), 'controlCols',
+    'Controls must cover exactly the same rows as B.', '对照列必须与 B 列覆盖相同的数据行。');
+  return { columns, a, b, controls };
 }
 function overlap(a, b, lag) {
   const i = Math.max(0, -lag),
@@ -2990,13 +3244,13 @@ function better(candidate, best) {
   if (candidate.reverse !== best.reverse) return !candidate.reverse;
   return Math.abs(candidate.lag) < Math.abs(best.lag);
 }
-function search(s, first, second) {
+function search(s, first, second, runs = 1, mask = null, control = false) {
   const log = pick(s.domain, ['linear', 'log'], 'domain') === 'log';
   const r = number(s.radius, 'radius', { integer: true, min: 1, max: 100 });
   const m = number(s.maxLag, 'maxLag', { integer: true, min: 0, max: 10000 });
   const direction = pick(s.direction, ['forward', 'reverse', 'both'], 'direction');
   const a = residuals(first, r, log, 'aCol'),
-    v = residuals(second, r, log, 'bCol');
+    v = residuals(second, r, log, control ? 'controlCols' : 'bCol');
   const shortest = Math.min(a.length, v.length);
   check(
     shortest >= 12,
@@ -3022,22 +3276,45 @@ function search(s, first, second) {
       trials += count;
       total += count * width;
       check(
-        trials <= budget.windows && total <= budget.pairs,
+        trials * runs <= budget.windows && total * runs <= budget.pairs,
         'maxLag',
-        'This search is too large. Narrow the rows or lag range, or leave window length empty.',
-        '搜索量过大。请缩小行范围或位移，或留空片段长度。'
+        'The combined search is too large. Reduce rows, lag range or controls, or leave window length empty.',
+        '总搜索量过大。请缩小行范围、位移或对照列数，或留空片段长度。'
       );
       plans.push({ reverse, b, lag, i, j, width, count });
     }
   }
+  let index = 0, sameWindows = true, referenceWindow = null;
   for (const { reverse, b, lag, i, j, width, count } of plans) {
     for (let k = 0; k < count; k++) {
       const stats = moments(a, b, i + k, j + k, width, 'res');
+      // A descriptive reference inside the search, with no extra trials.
+      // Its location cannot shift to avoid a flat or low-correlation patch.
+      if (!control && lag === 0 && k === 0 && reverse === orders[0]) {
+        referenceWindow = {
+          lag: 0, count: width, reversed: reverse, residualR: stats?.r ?? null,
+          rowsA: [a[0].row, a[width - 1].row], rowsB: [b[0].row, b[width - 1].row],
+        };
+      }
+      if (mask) {
+        if (!control) mask[index] = Number(stats !== null);
+        else if (mask[index] !== Number(stats !== null)) sameWindows = false;
+        index++;
+      }
       if (!stats) continue;
       eligible++;
       const hit = { reverse, b, lag, i: i + k, j: j + k, n: width, stats };
       if (better(hit, best)) best = hit;
     }
+  }
+  if (control) {
+    if (!best) return { status: 'flat', trials, eligible, residualR: null };
+    const { lag, reverse, b, i, j, n, stats } = best;
+    return {
+      status: sameWindows ? 'matched' : 'differentWindows', trials, eligible,
+      residualR: stats.r, lag, reversed: reverse, count: n,
+      rowsA: [a[i].row, a[i + n - 1].row], rowsControl: [b[j].row, b[j + n - 1].row],
+    };
   }
   check(
     best !== null,
@@ -3074,6 +3351,7 @@ function search(s, first, second) {
     points,
     count: n,
     residualR: stats.r,
+    referenceWindow,
     rawR: raw?.r ?? null,
     domain: s.domain,
     radius: r,
@@ -3093,8 +3371,36 @@ function traces(s) {
   const method = pick(s.method, ['residual', 'transform'], 'method');
   const sourceA = pick(s.sourceA, sources, 'sourceA'),
     sourceB = pick(s.sourceB, sources, 'sourceB');
-  const { a, b, columns } = tracks(s);
-  const result = (method === 'residual' ? search : fixed)(s, a, b);
+  const labels = method === 'residual' && !missing(s.controlCols)
+    ? s.controlCols.split(/[,，]/).map((v) => v.trim().toUpperCase()) : [];
+  check(labels.length <= 8 && labels.every((x) => /^[A-Z]{1,3}$/.test(x)), 'controlCols',
+    'Give up to eight distinct column letters separated by commas.', '最多提供八个不同的列号，使用逗号分隔。');
+  let parsed;
+  try {
+    parsed = tracks(s, labels);
+  } catch (err) {
+    if (/^control\d+$/.test(err.field)) err.field = 'controlCols';
+    throw err;
+  }
+  const { a, b, columns, controls } = parsed;
+  // Compare maximum with maximum, using the same A and full search plan.
+  // Even one changed eligibility decision excludes a control from the count.
+  const runs = 1 + controls.length;
+  const mask = controls.length ? new Uint8Array(budget.windows) : null;
+  const result = method === 'residual' ? search(s, a, b, runs, mask) : fixed(s, a, b);
+  if (controls.length) {
+    const rows = controls.map((series, i) => {
+      const hit = search(s, a, series, runs, mask, true);
+      const reaches = hit.status === 'matched'
+        ? Math.abs(hit.residualR) >= Math.abs(result.residualR) - 1e-13 : null;
+      return { column: labels[i], ...hit, reaches };
+    });
+    result.controls = {
+      rows, comparable: rows.filter((x) => x.reaches !== null).length,
+      reaching: rows.filter((x) => x.reaches).length, totalTrials: runs * result.trials,
+      totalPairs: runs * result.comparedPairs,
+    };
+  }
   if ([sourceA, sourceB].includes('model')) result.flags.push('model');
   if ([sourceA, sourceB].some((f) => f === 'raster' || f === 'vector')) result.flags.push('digitized');
   return finiteTree({ ...result, columns, lengthA: a.length, lengthB: b.length, sourceA, sourceB });
@@ -3107,12 +3413,13 @@ library["./engine"]={exports:{}};
 'use strict';
 const { U, check, pick, finiteTree } = require('./base');
 const { performance, acquisition } = require('./physics');
+const { budgetDefaults } = require('./uncertainty');
 const { spectrum } = require('./spectrum');
 const { statistics } = require('./stats');
 const { traces, sources } = require('./compare');
 const { csvText, LIMITS } = require('./tables');
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0-preview.1';
 const SCHEMA = 'detectorcheck.worksheet.v1';
 const engines = { performance, spectrum, traces, statistics, acquisition };
 const modes = Object.keys(engines);
@@ -3156,7 +3463,7 @@ const units = {
 };
 const table = { data: '', first: '2', last: '' };
 const defaults = {
-  performance: { signalMode: 'net', powerMode: 'power', noiseMode: 'asd', tolerance: '5' },
+  performance: { signalMode: 'net', powerMode: 'power', noiseMode: 'asd', tolerance: '5', ...budgetDefaults },
   spectrum: {
     ...table,
     sweep: 'frequency',
@@ -3183,6 +3490,7 @@ const defaults = {
     bX: '',
     sourceA: 'unknown',
     sourceB: 'unknown',
+    controlCols: '',
     method: 'residual',
     domain: 'linear',
     direction: 'forward',
@@ -3369,6 +3677,8 @@ function tidyCSV(sheet) {
       o.sourceQuantity === 'efficiency' ? 'reported_response_A_W' : 'reported_eqe_percent',
       'delta_cross_percent',
       'outside_cross_tolerance',
+      ...(o.sweep === 'frequency'
+        ? ['interval_from_row', 'interval_linear_PSD_A2', 'interval_power_law_PSD_A2'] : []),
     ];
     rows = [
       headers,
@@ -3386,6 +3696,7 @@ function tidyCSV(sheet) {
         p.reportedCross,
         p.deltaCross,
         p.outsideCross,
+        ...(o.sweep === 'frequency' ? [p.intervalFromRow, p.linearPower, p.powerLawPower] : []),
       ]),
     ];
   } else if (mode === 'traces') {
@@ -3403,6 +3714,12 @@ function tidyCSV(sheet) {
         'delta_percent',
         'outside_tolerance',
         'check',
+        'overall_status',
+        'implied_noise_A_sqrtHz',
+        'implied_area_cm2',
+        'standard_uncertainty',
+        'relative_standard_uncertainty_percent',
+        'independent_uncertainty_percent',
       ],
     ];
     for (const [key, value] of Object.entries(o.values)) {
@@ -3417,6 +3734,12 @@ function tidyCSV(sheet) {
         c?.deltaPct,
         c?.outside,
         c ? 'compared' : (u?.reason ?? ''),
+        o.state,
+        key === 'detectivity' ? o.impliedASD : null,
+        key === 'detectivity' ? o.impliedArea : null,
+        o.uncertainty?.metrics[key]?.absolute,
+        o.uncertainty?.metrics[key]?.relativePct,
+        o.uncertainty?.metrics[key]?.independentPct,
       ]);
     }
   } else {
@@ -3495,6 +3818,12 @@ function batch(data) {
       'outside_tolerance',
       'unavailable',
       'flags',
+      'implied_noise_A_sqrtHz',
+      'implied_area_cm2',
+      'u_R_percent',
+      'u_EQE_percent',
+      'u_NEP_percent',
+      'u_Dstar_percent',
     ],
   ];
   const reports = [];
@@ -3529,13 +3858,7 @@ function batch(data) {
         values = o.values;
       const outside = o.comparisons.filter((x) => x.outside).map((x) => x.key);
       const delta = (k) => o.comparisons.find((x) => x.key === k)?.deltaPct;
-      const state = outside.length
-        ? 'review'
-        : o.unavailable.length
-          ? 'incomplete'
-          : o.comparisons.length
-            ? 'within'
-            : 'calculated';
+      const state = o.state;
       rows.push([
         i + 1,
         sheet.meta.label,
@@ -3552,6 +3875,9 @@ function batch(data) {
         outside.join('|'),
         o.unavailable.map((x) => x.key).join('|'),
         o.flags.join('|'),
+        o.impliedASD,
+        o.impliedArea,
+        ...['response', 'eqe', 'nep', 'detectivity'].map((k) => o.uncertainty?.metrics[k]?.relativePct),
       ]);
       reports.push({ row: i + 1, state, result });
     } catch (error) {
@@ -3636,7 +3962,51 @@ const variations = {
   statistics: ['range', 'histogram', 'count', 'product', 'regression'],
   acquisition: ['fft'],
 };
+// Keep the original release fixtures separate so its reference checks
+// remain reproducible. The preview exercises use only synthetic data.
+const exercises = {
+  performance: ['missing-noise', 'calibration'],
+  spectrum: ['sparse-noise'],
+  traces: ['controls'],
+  statistics: ['three-devices', 'one-extreme', 'pairings'],
+  acquisition: [],
+};
+const exampleKeys = (mode) => [...variations[mode], ...exercises[mode]];
 const cases = {
+  calibration: () => ({
+    wavelength: '850', area: '0.25', frequency: '1000',
+    net: '1.10', power: '2.00', noise: '18', reported_detectivity: '1.65e12',
+    uResponsePct: '5', uNoisePct: '4', uAreaPct: '6', uLambdaPct: '0.2', rhoRN: '0.60',
+  }),
+  'missing-noise': () => ({
+    area: '0.25', wavelength: '850', net: '1.10', power: '2.00', noiseMode: 'none',
+    reported_response: '0.55', reported_detectivity: '2.17e12',
+  }),
+  'sparse-noise': () => ({
+    density: 'psd', psdUnit: 'pA²/Hz',
+    data: 'frequency_Hz,PSD_pA2_Hz\n1,1\n10,0.1\n100,0.01\n1000,0.001',
+  }),
+  controls: () => {
+    const draw = signal(852026);
+    const data = csvText([
+      ['A', 'B', 'Control_1', 'Control_2', 'Control_3', 'Control_4'],
+      ...Array.from({ length: 96 }, () => Array.from({ length: 6 }, () => (1 + draw()).toFixed(7))),
+    ]);
+    return {
+      data, sourceA: 'model', sourceB: 'model', direction: 'both', maxLag: '10',
+      span: '12', controlCols: 'C, D, E, F',
+    };
+  },
+  'three-devices': () => ({
+    n: '3', minimum: '0.00', maximum: '10.00', mean: '5.00', sd: '6.00',
+  }),
+  'one-extreme': () => ({
+    n: '5', minimum: '8', mean: '10', sd: '0.50', precision: 'exact',
+  }),
+  pairings: () => ({
+    n: '2', model: 'product', precision: 'exact', convention: 'population',
+    mx: '1', my: '2', sx: '1', sy: '1', mz: '2.75',
+  }),
   diode: () => ({
     wavelength: '850',
     area: '0.25',
@@ -3722,7 +4092,7 @@ const cases = {
   }),
 };
 function example(mode, key = variations[mode][0]) {
-  if (!variations[mode].includes(key)) throw Error('Unknown example.');
+  if (!exampleKeys(mode).includes(key)) throw Error('Unknown example.');
   const s = blank(mode);
   Object.assign(s.input, cases[key]());
   s.origin = 'demo';
@@ -3849,7 +4219,7 @@ function operatingPoints() {
     ],
   ]).replace(/\r\n/g, '\n');
 }
-module.exports = { variations, example, operatingPoints };
+module.exports = { variations, exercises, exampleKeys, example, operatingPoints };
 
 })(library["./examples"],load);
 library["./workbook"]={exports:{}};
@@ -4199,8 +4569,13 @@ function originName(key) {
 function status(outside, ok = t('Within', '范围内'), problem = t('Review', '需复核')) {
   return `<span class="status ${outside ? 'amber' : 'green'}">${icon(outside ? 'warn' : 'check', 14)}${esc(outside ? problem : ok)}</span>`;
 }
-function table(head, rows, extra = '') {
-  return `<div class="tablewrap ${extra}" tabindex="0"><table><thead><tr>${head.map((h) => '<th scope="col">' + h + '</th>').join('')}</tr></thead><tbody>${rows.map((row) => '<tr>' + row.map((c, i) => (i === 0 ? '<th scope="row">' + c + '</th>' : '<td>' + c + '</td>')).join('') + '</tr>').join('')}</tbody></table></div>`;
+function table(head, rows, extra = 'readings') {
+  const cell = (c, i) => {
+    if (!i) return `<th scope="row">${c}</th>`;
+    if (extra !== 'readings') return `<td>${c}</td>`;
+    return `<td data-title="${esc(head[i])}"><span>${c}</span></td>`;
+  };
+  return `<div class="tablewrap ${extra}" tabindex="0"><table><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 function tile(name, content, action = '', clazz = '') {
   return `<section class="tile ${clazz}"><div class="tileHead"><h2>${name}</h2>${action}</div>${content}</section>`;
@@ -4240,6 +4615,7 @@ library["./forms"]={exports:{}};
 'use strict';
 const { U, missing } = require('./base');
 const { sources } = require('./compare');
+const { budgetKeys } = require('./uncertainty');
 const { t, esc, icon, table, sourceName } = require('./view');
 const { parseTable, colName } = require('./tables');
 const description = (mode) =>
@@ -4270,6 +4646,13 @@ const title = (mode) =>
 const exampleName = (k) =>
   ({
     diode: t('Photodiode at 850 nm', '850 nm 光电二极管'),
+    'missing-noise': t('D* with missing noise data', '缺少噪声数据的 D*'),
+    calibration: t('Shared calibration and uncertainty', '共同标定与不确定度'),
+    'sparse-noise': t('Four points on a 1/f spectrum', '1/f 谱的四个点'),
+    controls: t('Short windows on unrelated traces', '无关曲线的短窗口搜索'),
+    'three-devices': t('Three devices and a rounded SD', '三个器件与取整标准差'),
+    'one-extreme': t('One extreme and an ambiguous ±', '单个极值与含义不明的 ±'),
+    pairings: t('Only two possible pairings', '只有两种配对'),
     frequency: t('Noise versus frequency', '噪声频谱'),
     wavelength: t('Responsivity versus wavelength', '响应度光谱'),
     residual: t('Reversed signals', '反向信号'),
@@ -4496,6 +4879,25 @@ ${esc(s.data)}</textarea>
         )
       )
     );
+    const [optical, sn, sa] = budgetKeys(s.signalMode);
+    const sig = s.signalMode === 'eqe' ? 'EQE' : 'R';
+    const hasBudget = [optical, sn, sa, 'uAreaPct', 'uNoisePct', 'uLambdaPct'].some((k) => !missing(s[k]));
+    const percent = (key, label) => field(key, label, { suffix: '%', placeholder: optional });
+    const corr = (key, label) => field(key, label, { placeholder: '0' });
+    blocks.push(
+      '<details class="group metadata" id="budget"' + (hasBudget ? ' open' : '') +
+      '><summary>' + icon('performance') + t('Measurement uncertainty', '测量不确定度') + '</summary>' +
+      hint(t('Enter relative standard uncertainties (k = 1) for the effective values. Leave unknowns blank. Use zero only for known exact inputs.',
+        '请填入各量的相对标准不确定度（k = 1）。未知时留空，仅对已知精确量填零。')) +
+      dual(percent(optical, 'u(' + sig + ')'), percent('uNoisePct', t('u(Noise ASD)', 'u(噪声幅度谱密度)'))) +
+      dual(percent('uAreaPct', t('u(Active area)', 'u(有效面积)')), percent('uLambdaPct', t('u(Wavelength)', 'u(波长)'))) +
+      hint(t('For R derived from current and power, enter their combined uncertainty in R. For PSD, enter uncertainty after conversion to ASD.',
+        '若 R 来自电流和光功率，请填写合成后的 R 不确定度。功率谱密度应先换算成幅度谱密度，再填写后者的不确定度。')) +
+      dual(corr(sn, 'ρ(' + sig + ', iₙ)'), corr(sa, 'ρ(' + sig + ', A)')) +
+      hint(t('Optional correlations from −1 to 1. Other correlations and blanks are zero. Use a shared calibration only when documented.',
+        '相关系数可选，范围为 −1 至 1。其他相关系数及未填的系数按零处理。共同标定需有记录支持。')) +
+      '</details>'
+    );
   }
   if (sheet.mode === 'spectrum') {
     const hz = s.sweep === 'frequency',
@@ -4613,6 +5015,13 @@ ${esc(s.data)}</textarea>
         field('span', t('Window length in pairs', '窗口内数据对数'), {
           placeholder: t('Whole overlap', '整个重叠区间'),
         }),
+        field('controlCols', t('Control columns for B', 'B 的对照列'), {
+          placeholder: t('Optional, e.g. C, D, E', '可选，例如 C, D, E'),
+        }),
+        hint(t(
+          'Use up to eight independent recordings on B’s grid. Match acquisition settings and processing. Each repeats the same search against A.',
+          '最多输入八列独立记录，须与 B 的网格、采集设置及处理方式一致。每列都将对 A 重复相同搜索。'
+        )),
         hint(
           t(
             'Index units. A blank length uses the full overlap at each lag with at least 60% of the shorter interior. A fixed length slides one pair at a time. Minimum 12 pairs.',
@@ -4692,8 +5101,8 @@ ${esc(s.data)}</textarea>
         dual(field('mean', t('Mean', '均值')), field('sd', t('Standard deviation', '标准差'))),
         hint(
           t(
-            'Use observed endpoints and SD. Standard error, instrument limits and confidence intervals have different meanings.',
-            '使用实测极值及标准差。标准误、仪器量程和置信区间的含义不同。'
+            'Enter at least one observed extreme. Leave an unknown endpoint blank. The result compares SD and standard error interpretations of the same ± value.',
+            '至少输入一个实测极值，未报告的另一端请留空。结果将分别按标准差和均值标准误核查同一个 ± 数值。'
           )
         )
       );
@@ -4832,7 +5241,7 @@ function batchView(job, show, modeLabel) {
     within: t('Within', '范围内'),
     review: t('Review', '需核查'),
     invalid: t('Invalid input', '输入有误'),
-    incomplete: t('Incomplete', '缺少输入'),
+    incomplete: t('Incomplete', '核查未完成'),
     calculated: t('Calculated only', '仅计算'),
   };
   const file = job.meta.file;
@@ -5049,6 +5458,7 @@ const methods = {
   spectrum: [
     'iₙ = √PSD',
     'Iᵣₘₛ² ≈ Σ ½ (PSDⱼ + PSDⱼ₊₁) Δfⱼ',
+    'S(f) = S₀ (f/f₀)ᵅ    ·    Iᵣₘₛ² = ∫ S(f) df',
     'EQE (%) = 100 R h c / (q λ)',
     'NEP = iₙ / R   ·   D* = √A / NEP',
   ],
@@ -5061,7 +5471,7 @@ const methods = {
   residual: ['eᵢ = yᵢ − mean(yᵢ₋ᵣ … yᵢ₊ᵣ)', 'r = cov(eA, eB) / (σA σB)', 'B ≈ slope × A + intercept'],
   transform: ['Bpred = round(gain × A + offset)', 'Δ = B − Bpred'],
   count: ['K = n × p / 100   ·   K = n × mean'],
-  range: ['SD² = Σ(xᵢ − mean)² / d', 'd = n − 1  (sample)   ·   d = n  (population)'],
+  range: ['SD² = Σ(xᵢ − mean)² / d', 'd = n − 1  (sample)   ·   d = n  (population)', 'SEM = s / √n'],
   product: ['|mean(XY) − mean(X) mean(Y)| ≤ (d / n) SD(X) SD(Y)'],
   regression: ['MSE = RMSE² = (1 − R²) (d / n) SD(Y)²', 'MAE² ≤ MSE ≤ n MAE²'],
   histogram: ['width = (upper − lower) / bins', '[a, b)    …    [z, upper]'],
@@ -5422,15 +5832,36 @@ function pointResult(o, plot) {
     rendered,
     'metricsTable'
   );
-  if (!total)
+  if (o.unavailable.length) {
+    const requested = total + o.unavailable.length;
+    comparison += overline(
+      t('Compared ', '已核查 ') + total + ' / ' + requested +
+        t(' reported values. Missing inputs and reused inputs cannot verify a claim.',
+          ' 个报告值。缺少输入或直接使用报告值时，无法独立验证相应指标。')
+    );
+  } else if (!total)
     comparison += overline(
       t(
         'Enter reported values to compare them with the reconstruction. An input cannot verify itself.',
         '添加报告值即可与复算值比较。用作输入的量无法验证自身。'
       )
     );
-  else comparison += overline(relativeHint(o.tolerancePct));
-  if (o.impliedASD !== null && o.comparisons.find((x) => x.key === 'detectivity').outside) {
+  if (total) comparison += overline(relativeHint(o.tolerancePct));
+  if (o.reportedD !== null && v.detectivity === null) {
+    const requirement = o.impliedASD !== null
+      ? t('At the given area, the reported D* implies a current noise density of ',
+          '在给定面积下，报告的 D* 对应的电流噪声密度为 ') +
+        '<b>' + withUnit(o.impliedASD * 1e15, 'fA/√Hz', 6) + '</b>'
+      : o.impliedArea !== null
+        ? t('With the selected noise basis, the reported D* implies an active area of ',
+            '按所选噪声依据，报告的 D* 对应的有效面积为 ') +
+          '<b>' + withUnit(o.impliedArea * 100, 'mm²', 6) + '</b>'
+        : t('Both area and noise are missing', '缺少面积和噪声');
+    comparison += note(requirement + t(
+      '. D* remains unverified. Obtain independent noise and area records for this operating point.',
+      '。D* 仍未得到独立核实。请核对同一工作条件下的噪声记录和面积依据。'
+    ));
+  } else if (o.comparisons.some((x) => x.key === 'detectivity' && x.outside)) {
     comparison += note(
       t('The reported D* would require ', '要得到报告的 D*，') +
         '<b>' +
@@ -5447,10 +5878,34 @@ function pointResult(o, plot) {
       'attention'
     );
   }
-  const action = total
-    ? status(outside > 0, t('Within tolerance', '在容差内'), outside + t(' to review', ' 项需核查'))
-    : '';
+  const action = o.state === 'calculated' ? ''
+    : o.state === 'incomplete' ? status(true, '', t('Incomplete', '核查未完成'))
+    : status(o.state === 'review', t('Within tolerance', '在容差内'), outside + t(' to review', ' 项需核查'));
   html += tile(t('Reported vs calculated', '报告值与计算值'), comparison, action);
+  if (o.uncertainty) {
+    const u = o.uncertainty, sig = symbol[u.opticalQuantity];
+    const rows = keys.filter((k) => v[k] !== null).map((k) => {
+      const m = u.metrics[k];
+      return [symbol[k], m ? withUnit(m.absolute, unit[k], 5) : '—',
+        m ? fmt(m.relativePct, 5) + '%' : '—', m ? fmt(m.independentPct, 5) + '%' : '—'];
+    });
+    let body = table(
+      [t('Metric', '指标'), t('Standard u', '标准不确定度'), t('Relative u', '相对不确定度'),
+        t('If independent', '若相互独立')], rows
+    ) + overline('ρ(' + sig + ', iₙ) = ' + fmt(u.rhoSignalNoise, 5) +
+      '  ·  ρ(' + sig + ', A) = ' + fmt(u.rhoSignalArea, 5) + t(
+        '. Other input correlations are zero. EQE uncertainty in % is in percentage points in the standard u column.',
+        '。其他输入相关系数为零。标准不确定度一栏中的 EQE 以百分点表示。'
+      ));
+    if (keys.some((k) => v[k] !== null && u.metrics[k] === null))
+      body += note(t('A dash means a required uncertainty is missing. Supply the uncertainties for that metric or leave it unquantified.',
+        '横线表示尚缺必要的不确定度输入。请补充该指标所需的不确定度，或保留为空。'));
+    body += overline(t(
+      'First-order propagation for small changes (k = 1). The calculation excludes model errors and uncertainty in reported claims. It leaves the tolerance check unchanged.',
+      '采用小扰动的一阶传播（k = 1）。不包含模型误差及报告值本身的不确定度，不改变容差核查。'
+    ));
+    html += tile(t('Measurement uncertainty', '测量不确定度'), body);
+  }
   const refList = [
     [source, o.noise, v.detectivity],
     [t('Shot noise only', '仅散粒噪声'), o.shotASD, o.shotD],
@@ -5458,7 +5913,7 @@ function pointResult(o, plot) {
     [
       t('Implied by reported D*', '由报告 D* 反推'),
       o.impliedASD,
-      o.comparisons.find((x) => x.key === 'detectivity')?.reported,
+      o.reportedD,
     ],
   ];
   if (v.detectivity !== null) {
@@ -5600,6 +6055,24 @@ function spectrumResult(o, plot, view) {
       status(o.beyondD + o.beyondCross > 0)
     );
   }
+  if (hz) {
+    const { powerLawRMS, deltaPct, mostSensitive } = o.interpolation;
+    const items = [
+      [t('Linear PSD (default)', '功率谱密度线性插值（默认）'), withUnit(o.rms, 'A', 6)],
+      [t('Power law between points', '相邻点间幂律插值'), withUnit(powerLawRMS, 'A', 6)],
+      [t('Change in RMS', 'RMS 相对变化'), signedPct(deltaPct)],
+    ];
+    if (mostSensitive) items.push([
+      t('Largest change in interval power', '区间噪声功率变化最大处'),
+      rowsText(mostSensitive.first, mostSensitive.last),
+    ]);
+    html += tile(t('How much does interpolation matter?', '插值方法影响多大？'),
+      summary(items) + overline(t(
+        'Both estimates cover the same frequencies. A difference shows how the assumed curve between samples affects RMS. Check the original frequency bins, spurs and filtering.',
+        '两个估计覆盖相同频段。差值反映采样点间曲线假设对 RMS 的影响。请核实原始频率分箱、窄带峰和滤波设置。'
+      ))
+    );
+  }
   const peaks = [];
   if (o.peakR) peaks.push([t('Highest R', '最大 R'), valueAt(o.peakR, 'A/W')]);
   if (o.peakD) peaks.push([t('Highest D*', '最大 D*'), valueAt(o.peakD, 'Jones')]);
@@ -5671,6 +6144,45 @@ function traceResult(o, plot) {
           t('Signal', '信号') +
           ' ' +
           esc(o.rawR)
+      );
+    }
+    if (o.trials > 1) {
+      const w = o.referenceWindow;
+      const reference = w.residualR === null ? t('Unresolved', '无法分辨') : fmt(w.residualR, 6);
+      html += tile(
+        t('How much did the search change r?', '搜索对相关系数的影响'),
+        table(
+          [t('Window', '窗口'), t('Rows A', 'A 行号'), t('Rows B', 'B 行号'), t('Residual r', '残差 r')],
+          [[t('First at lag 0', '零位移首个窗口'), w.rowsA.join(' → '), w.rowsB.join(' → '), reference],
+            [t('Best |r|', '最大 |r|'), rowsText(first.rowA, last.rowA), rowsText(first.rowB, last.rowB), value(o.residualR)]]
+        ) + overline(t(
+          'The reference uses the first zero-lag window in the first selected direction. The search picks the largest absolute r. Overlapping windows are dependent. Use unrelated controls with the same acquisition settings.',
+          '参照值取首个所选方向下零位移的第一个窗口，搜索则选取绝对相关系数最大者。重叠窗口并不独立。建议使用采集条件一致且无关的对照。'
+        ))
+      );
+    }
+    if (o.controls) {
+      const { rows, comparable, reaching, totalTrials } = o.controls;
+      const tally = comparable
+        ? t('Controls with a peak |r| at least as high as the selected pair', '最大 |r| 不低于目标配对的对照数')
+        : t('No control covered the same usable windows', '没有对照覆盖相同的可用窗口');
+      const describe = (row) => row.status === 'flat' ? t('Flat', '无变异')
+        : row.status === 'differentWindows' ? t('Different windows', '窗口不同')
+        : row.reaches ? t('At least as high', '达到或超过') : t('Lower', '较低');
+      html += tile(
+        t('Same search on control traces', '对照曲线的相同搜索'),
+        summary([
+          [tally, comparable ? reaching + ' / ' + comparable : '—'],
+          [t('Total windows including controls', '含对照的窗口总数'), totalTrials],
+        ]) +
+        table(
+          [t('Against A', '与 A 比较'), t('Peak |r|', '最大 |r|'), t('Usable', '可用'), t('Comparison', '对比')],
+          rows.map((row) => [esc(row.column), row.residualR === null ? '—' : value(Math.abs(row.residualR)),
+            row.eligible + ' / ' + row.trials, describe(row)])
+        ) + overline(t(
+          'Each control replaces B. Only identical sets of usable windows count. This tally describes these controls only. It gives no p-value or verdict about data origin. Save JSON for lags and source rows.',
+          '各对照列分别替代 B。仅统计可用窗口集合完全相同的对照。计数只描述所选对照，不能用作 p 值或判断数据来源。保存 JSON 可查看位移和原始行号。'
+        ))
       );
     }
     html += plot({
@@ -5819,36 +6331,60 @@ function statResult(o, plot) {
       )
     );
   } else {
-    const outcome = o.outside
+    const outcome = o.conflict
       ? t('Outside the stated constraints', '与给定条件不相容')
       : t('No conflict in this check', '此项核查未见冲突');
-    html = `<section class="verdict ${o.outside ? 'question' : 'neutral'}"><span>${convention} · n = ${o.n}</span><h2>${outcome}</h2>
+    html = `<section class="verdict ${o.conflict ? 'question' : 'neutral'}"><span>${convention} · n = ${o.n}</span><h2>${outcome}</h2>
       <p>${t('This conclusion depends on the inputs, definitions and assumptions below.', '结论取决于以下输入、定义和假设。')}</p></section>`;
     if (o.model === 'range') {
+      const rangeText = o.extremes === 'minimum' ? '≥ ' + fmt(o.meanBounds[0], 6)
+        : o.extremes === 'maximum' ? '≤ ' + fmt(o.meanBounds[1], 6) : interval(o.meanBounds, 6);
+      const sdName = o.den === o.n ? t('Population SD', '总体标准差') : t('Sample SD', '样本标准差');
       const rows = [
-        [t('Mean', '均值'), interval(o.reportedMean, 6), interval(o.meanBounds, 6)],
-        [t('SD', '标准差'), interval(o.reportedSD, 6), interval(o.sdBounds, 6)],
+        [t('Mean', '均值'), interval(o.reportedMean, 6), rangeText],
+        [sdName, interval(o.reportedSD, 6), interval(o.jointSDBounds, 6)],
       ];
       const reason =
         o.reason === 'mean'
           ? t(
-              'The mean cannot fit the two observed extremes. The SD test was skipped.',
-              '均值与所报两个极值不相容，已跳过标准差核查。'
+              'The mean cannot fit the supplied extremes. The SD check was skipped.',
+              '均值与所给实测极值不相容，已跳过标准差核查。'
             )
           : o.reason === 'sd'
             ? t(
-                'The reported SD and the feasible envelope do not intersect.',
-                '所报标准差范围与可行包络无交集。'
+                'The reported spread falls outside the bounds for the selected SD convention.',
+                '所报离散度超出所选标准差定义的允许范围。'
               )
             : t(
-                'The two reported intervals intersect their respective bounds.',
-                '两个报告区间各自与相应边界有交集。'
+                'Both stated intervals overlap their respective bounds.',
+                '两个报告区间分别与相应的允许范围有交集。'
               );
       html += tile(
         t('Mean and standard deviation', '均值与标准差'),
         table([t('Metric', '指标'), claim, t('Allowed bounds', '允许范围')], rows) +
           note(reason, o.outside ? 'attention' : '')
       );
+      if (o.interpretations) {
+        const types = [
+          ['sample', t('Sample SD', '样本标准差')],
+          ['population', t('Population SD', '总体标准差')],
+          ['sem', t('Standard error (SEM)', '均值标准误 (SEM)')],
+        ];
+        html += tile(
+          t('What does ± mean?', '± 代表什么？'),
+          table(
+            [t('Definition', '定义'), t('Bounds', '界限'), t('Same ± value', '同一 ± 数值')],
+            types.map(([key, label]) => {
+              const test = o.interpretations[key];
+              return [label, interval(test.bounds, 6),
+                test.outside ? '<span class="rustText">' + t('Outside', '超出') + '</span>' : t('Overlaps', '有交集')];
+            })
+          ) + overline(t(
+            'The headline uses the selected SD convention. SEM uses sample SD divided by √n for independent observations. Confirm the definition in the measurement record.',
+            '上方结论按所选标准差定义给出。对独立观测，均值标准误为样本标准差除以 √n。请从测量记录核实实际定义。'
+          ))
+        );
+      }
       extra.push(
         o.rounded
           ? t(
@@ -5856,8 +6392,8 @@ function statResult(o, plot) {
               '取整值采用保守的外界限。落在界内不能保证存在可行样本。请核对实测极值、样本量、权重、标准差与标准误及分母。'
             )
           : t(
-              'Exact-input limits assume continuous unweighted observations and at least one occurrence of each endpoint. Discrete data can impose extra constraints.',
-              '精确输入假设未加权的连续观测，每个极值至少出现一次。离散数据可能存在更多约束。'
+              'Exact-input limits assume continuous unweighted observations and at least one occurrence of each supplied endpoint. A missing endpoint has no additional limit.',
+              '精确输入假设未加权的连续观测，所给极值均至少出现一次。未给出的极值不另加限制。'
             )
       );
     } else if (o.model === 'count') {
@@ -5878,6 +6414,20 @@ function statResult(o, plot) {
         )
       );
     } else if (o.model === 'product') {
+      if (o.pairing) {
+        html += tile(
+          t('Two possible pairings', '两种可能的配对'),
+          summary([
+            [t('Same order', '同序配对'), interval(o.pairing.same, 7)],
+            [t('Opposite order', '逆序配对'), interval(o.pairing.opposite, 7)],
+          ]) + note(o.pairing.outside
+            ? t('Neither pairing permits this mean product. Confirm that the same two rows supplied all five summaries.',
+                '两种配对均无法得到所报乘积均值。请确认五项统计量是否来自同两行数据。')
+            : t('The reported interval overlaps at least one pairing. Check the original row order.',
+                '报告区间与至少一种配对有交集。请核对原始行顺序。'),
+            o.pairing.outside ? 'attention' : '')
+        );
+      }
       html += tile(
         t('Covariance bound', '协方差界限'),
         summary([
@@ -6043,7 +6593,7 @@ library["./ui"]={exports:{}};
 const { InputError, check, missing, number } = require('./base');
 const { modes, VERSION, blank, loadSheet, run, tidyCSV } = require('./engine');
 const { batchView } = require('./batch_view');
-const { example, variations, operatingPoints } = require('./examples');
+const { example, exampleKeys, operatingPoints } = require('./examples');
 const { t, esc, icon, fmt, setLanguage, modeLabel, originName, sourceName, summary } = require('./view');
 const { title, form, preview, description, exampleName, opts } = require('./forms');
 const { results } = require('./results');
@@ -6120,15 +6670,15 @@ function quickSummary() {
     if (mode === 'traces')
       v =
         s.method === 'residual'
-          ? t('Residual r  ', '残差 r  ') +
+          ? (s.trials > 1 ? t('Selected r  ', '选中 r  ') : t('Residual r  ', '残差 r  ')) +
             (Math.abs(s.residualR) < 1 && Math.abs(s.residualR) > 0.9999999 ? '≈ ' : '') +
             fmt(s.residualR, 7)
           : s.matches + ' / ' + s.count + t(' matches', ' 对相符');
     if (mode === 'statistics')
       v =
-        s.outside === null
+        s.conflict === null
           ? s.n + t(' rows', ' 行')
-          : s.outside
+          : s.conflict
             ? t('Check constraints', '核对约束')
             : t('No conflict found', '未见冲突');
   }
@@ -6188,11 +6738,13 @@ function renderChrome() {
 }
 function renderForm() {
   const details = $('metadata')?.open,
+    budget = $('budget')?.open,
     peek = document.querySelector('#preview details')?.open;
   const content = form(current());
   $('fields').innerHTML = content.html;
   labels = content.labels;
   if (details) $('metadata').open = true;
+  if (budget && $('budget')) $('budget').open = true;
   if (peek && document.querySelector('#preview details'))
     document.querySelector('#preview details').open = true;
 }
@@ -6699,7 +7251,7 @@ function handleAction(el) {
           '选择模拟演示。可恢复上一份工作表。'
         ) +
         '</p>' +
-        variations[mode]
+        exampleKeys(mode)
           .map((k) => menuItem('demo', exampleName(k), modeLabel(mode), mode, 'data-case="' + k + '"'))
           .join('') +
         (mode === 'performance'

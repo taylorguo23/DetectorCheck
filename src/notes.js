@@ -162,6 +162,7 @@ const methods = {
   spectrum: [
     'iₙ = √PSD',
     'Iᵣₘₛ² ≈ Σ ½ (PSDⱼ + PSDⱼ₊₁) Δfⱼ',
+    'S(f) = S₀ (f/f₀)ᵅ    ·    Iᵣₘₛ² = ∫ S(f) df',
     'EQE (%) = 100 R h c / (q λ)',
     'NEP = iₙ / R   ·   D* = √A / NEP',
   ],
@@ -174,7 +175,7 @@ const methods = {
   residual: ['eᵢ = yᵢ − mean(yᵢ₋ᵣ … yᵢ₊ᵣ)', 'r = cov(eA, eB) / (σA σB)', 'B ≈ slope × A + intercept'],
   transform: ['Bpred = round(gain × A + offset)', 'Δ = B − Bpred'],
   count: ['K = n × p / 100   ·   K = n × mean'],
-  range: ['SD² = Σ(xᵢ − mean)² / d', 'd = n − 1  (sample)   ·   d = n  (population)'],
+  range: ['SD² = Σ(xᵢ − mean)² / d', 'd = n − 1  (sample)   ·   d = n  (population)', 'SEM = s / √n'],
   product: ['|mean(XY) − mean(X) mean(Y)| ≤ (d / n) SD(X) SD(Y)'],
   regression: ['MSE = RMSE² = (1 − R²) (d / n) SD(Y)²', 'MAE² ≤ MSE ≤ n MAE²'],
   histogram: ['width = (upper − lower) / bins', '[a, b)    …    [z, upper]'],

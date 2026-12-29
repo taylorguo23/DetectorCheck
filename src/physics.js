@@ -1,5 +1,6 @@
 'use strict';
 const { C, check, pick, missing, number, qty, sane, finiteTree, tolerance, compare } = require('./base');
+const { uncertainty } = require('./uncertainty');
 const optional = { optional: true, positive: true };
 const eqePercent = (r, lambda) => ((r * C.h * C.c) / (C.q * lambda)) * 100;
 const fromEQE = (percent, lambda) => ((percent / 100) * C.q * lambda) / (C.h * C.c);
@@ -155,9 +156,16 @@ function performance(s) {
     }
     comparisons.push(compare(key, values[key], reported, tol));
   }
-  const claim = comparisons.find((x) => x.key === 'detectivity');
-  const impliedASD = claim ? (r * Math.sqrt(area)) / claim.reported : null;
-  const impliedArea = claim ? ((claim.reported * noise) / r) ** 2 : null;
+  // Invert a reported D* only on the inputs each equation needs. Neither
+  // inferred value may enter the forward calculation or count as a check.
+  const claim = [...comparisons, ...unavailable].find((x) => x.key === 'detectivity');
+  const impliedASD = claim && area !== null
+    ? sane((r * Math.sqrt(area)) / claim.reported, 'reported_detectivity', true) : null;
+  const impliedArea = claim && noise !== null
+    ? sane(((claim.reported * noise) / r) ** 2, 'reported_detectivity', true) : null;
+  const state = comparisons.some((x) => x.outside)
+    ? 'review'
+    : unavailable.length ? 'incomplete' : comparisons.length ? 'within' : 'calculated';
   const shotD = shotASD > 0 ? metrics(r, shotASD, area).detectivity : null;
   const thermalD = thermalASD > 0 ? metrics(r, thermalASD, area).detectivity : null;
   return finiteTree({
@@ -165,6 +173,7 @@ function performance(s) {
     source,
     noiseMode: nm,
     values,
+    uncertainty: uncertainty(s, values),
     signal: { net, illuminated, power, irradiance, overlap, eqeInput },
     conditions: { dark, area, wavelength, bias, temperature, shunt, frequency },
     noise,
@@ -179,6 +188,8 @@ function performance(s) {
     impliedArea,
     comparisons,
     unavailable,
+    state,
+    reportedD: claim?.reported ?? null,
     tolerancePct: tol,
     flags,
   });

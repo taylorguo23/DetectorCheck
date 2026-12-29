@@ -2,7 +2,11 @@
 
 **Photodetector performance verification · UV, visible and infrared**
 
-**[Open DetectorCheck in your browser](https://taylorguo23.github.io/DetectorCheck/)** · [Download the offline app (ZIP)](https://raw.githubusercontent.com/taylorguo23/DetectorCheck/main/dist/DetectorCheck-offline.zip) · [中文说明](docs/README.zh-CN.md)
+**[Open DetectorCheck in your browser](https://taylorguo23.github.io/DetectorCheck/)** · [Download the offline app (ZIP)](https://raw.githubusercontent.com/taylorguo23/DetectorCheck/main/dist/DetectorCheck-offline.zip) · [Worked examples](docs/preview.md) · [中文说明](docs/README.zh-CN.md)
+
+**v0.4.0-preview.1** · [Try the interactive trace search experiment](https://taylorguo23.github.io/DetectorCheck/search-experiment.html)
+
+The preview distinguishes missing evidence from agreement, propagates measurement uncertainty, compares two noise integrations, checks small samples and repeats trace searches on optional controls. All demonstrations are synthetic.
 
 Enter one operating point, inspect a spectrum, compare two traces or review multiple devices in a table. The web app needs no account or installation. GitHub Pages serves the app. Your browser reads your files and runs every calculation locally, even if you disconnect after opening the page.
 
@@ -40,7 +44,7 @@ The example's entered value of 2.17 × 10¹² Jones is close to the ideal estima
 
 | Workspace | Input | What it returns |
 |---|---|---|
-| Performance | Photocurrent and optical power, responsivity or EQE, plus selected noise data | R, EQE, NEP, D*, model references and the noise or area implied by a stated D* |
+| Performance | Photocurrent and optical power, responsivity or EQE, plus selected noise and uncertainty data | R, EQE, NEP, D*, standard uncertainties, model references and the noise or area implied by a stated D* |
 | Spectrum | Frequency and current ASD or PSD, or wavelength and R or EQE | In-band RMS, spectral conversions, sampled peaks, overlays and row-level differences |
 | Trace comparison | Two numeric columns, optional coordinates and source types | Aligned traces, local residuals, searched windows, or a row-by-row test of a specified gain, offset and rounding rule |
 | Statistics | Sample summaries, integer counts, paired means, error metrics or a sample column | Conditional bounds, integer feasibility, reconstructed histograms and count differences |
@@ -68,9 +72,12 @@ The [input guide](docs/inputs.md) covers columns, units, row selection, rounding
 ```sh
 npm test
 python3 tools/reference_check.py
+python3 tools/preview_check.py
+python3 tools/bounds_check.py
+python3 tools/search_demo.py
 ```
 
-The JavaScript tests cover numerical formulas, input handling, precision, trace alignment, exports and the self-contained build. The optional Python 3.11+ check independently recalculates all 11 bundled examples and six equivalent input routes using the standard library. The [validation guide](docs/validation.md) includes the optional browser checks and the limits of the current evaluation.
+The JavaScript tests cover numerical formulas, input handling, precision, trace alignment, exports and the self-contained build. The Python 3.11+ checks recalculate all 18 examples and six equivalent input routes using the standard library. The [validation guide](docs/validation.md) covers browser verification, the reproducible search experiment and the limits of this evaluation.
 
 DetectorCheck works with entered numerical data. A PDF figure needs a documented extraction step first. Verify area, units, modulation frequency, background, gain, sample identity and uncertainty before interpreting a discrepancy. A correlation may reflect shared instrumentation, processing, a model, a reference or graphical digitization. Agreement alone cannot establish how data were acquired.
 

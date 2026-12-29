@@ -2,7 +2,7 @@
 
 // The bounds below concern published summaries of the same unweighted rows.
 // They are mathematical conditions, never estimates of intent or likelihood.
-const { check, pick, number, decimal, finiteTree } = require('./base');
+const { check, pick, number, decimal, finiteTree, missing } = require('./base');
 function size(s) {
   return number(s.n, 'n', { integer: true, min: 2, max: 10000000 });
 }
@@ -31,56 +31,133 @@ function bound(s, key, opts = {}) {
 function disjoint(low, high, scale = 0) {
   return low > high + 1e-12 * Math.max(Math.abs(low), Math.abs(high), scale, 1e-300);
 }
+// Keep printed endpoints and half-digit ties exact while subtracting a common
+// offset. Each decimal denominator divides the largest power of ten here.
+function locations(s, keys, rounded) {
+  const values = keys.map((key) => {
+    bound(s, key); // Apply the same printed-precision limits as the other checks.
+    return decimal(s[key], key);
+  });
+  const base = values.reduce((a, x) => x.scale > a ? x.scale : a, 1n);
+  const bounds = values.map(({ num, step, scale }) => {
+    const half = rounded ? step : 0n;
+    return [(2n * num - half) * (base / scale), (2n * num + half) * (base / scale)];
+  });
+  return { bounds, scale: base * 2n };
+}
+const minInt = (a, b) => a < b ? a : b;
+const maxInt = (a, b) => a > b ? a : b;
+function spreadResult(result, lowSS, highSS, reference) {
+  const { n, den, reportedSD: [s0, s1] } = result;
+  function checkDivisor(divisor) {
+    const a = Math.sqrt(lowSS / divisor), b = Math.sqrt(highSS / divisor);
+    return {
+      bounds: [a, b],
+      outside: disjoint(Math.max(s0, a), Math.min(s1, b), reference),
+    };
+  }
+  const interpretations = {
+    sample: checkDivisor(n - 1),
+    population: checkDivisor(n),
+    sem: checkDivisor(n * (n - 1)),
+  };
+  const chosen = den === n ? interpretations.population : interpretations.sample;
+  return {
+    ...result, interpretations, sdBounds: chosen.bounds, jointSDBounds: chosen.bounds,
+    outside: chosen.outside, reason: chosen.outside ? 'sd' : 'range',
+  };
+}
+function oneExtreme(s, result, key) {
+  const { n, rounded } = result;
+  const { bounds: [[a, b], [m, M]], scale } = locations(s, [key, 'mean'], rounded);
+  const lowerEnd = key === 'minimum';
+  const value = (x) => Number(x) / Number(scale);
+  result.extremes = key;
+  result.meanBounds = lowerEnd ? [value(a), null] : [null, value(b)];
+  const low = value(maxInt(0n, lowerEnd ? m - b : a - M));
+  const high = value(lowerEnd ? M - a : b - m);
+  if (high < 0) return { ...result, outside: true, reason: 'mean' };
+  // The other n−1 values are equal at minimum variance. At the upper
+  // limit, n−1 values equal the given endpoint and one absorbs the rest.
+  return spreadResult(result, n * low ** 2 / (n - 1), n * (n - 1) * high ** 2, high);
+}
+function twoExtremes(s, result) {
+  const { n } = result;
+  const N = BigInt(n);
+  const { bounds: [[a, b], [c, d], [m, M]], scale } =
+    locations(s, ['minimum', 'maximum', 'mean'], result.rounded);
+  check(d >= a, 'maximum', 'The maximum must be at least the minimum.', '最大值须不小于最小值。');
+  const value = (x) => Number(x) / Number(N * scale);
+  const least = (N - 1n) * a + maxInt(c, a);
+  const most = (N - 1n) * d + minInt(b, d);
+  result.meanBounds = [value(least), value(most)];
+  // lo and hi bound the sum, in units of the common decimal grid.
+  const span = d - a;
+  let lo = maxInt(least, N * m), hi = minInt(most, N * M);
+  if (lo > hi) {
+    // A decimal rendering of a computed mean such as 1/3 can lie just
+    // outside an exact endpoint. Use the range, never the absolute offset,
+    // for the same small roundoff guard used by the other moment checks.
+    if (result.rounded || (lo - hi) * 1000000000000n > N * span)
+      return { ...result, outside: true, reason: 'mean' };
+    lo = hi = minInt(most, maxInt(least, N * m));
+  }
+  if (!span) return spreadResult(result, 0, 0, 0);
+  // Choose the permitted mean nearest the midpoint of the inner endpoints.
+  // Work with twice the sum to keep half-unit ties on the decimal grid.
+  const center = maxInt(2n * lo, minInt(2n * hi, N * (b + c)));
+  const left = value(maxInt(0n, center - 2n * N * b)) / 2;
+  const right = value(maxInt(0n, 2n * N * c - center)) / 2;
+  // Neither endpoint can be more than (n−1) times as far from the
+  // mean as the other. Make both distances minimally feasible together.
+  const p = Math.max(left, right / (n - 1));
+  const q = Math.max(right, left / (n - 1));
+  const lowSS = p ** 2 + q ** 2 + (n === 2 ? 0 : (p - q) ** 2 / (n - 2));
+  // For a fixed sum t above the lower support, the maximizing sample
+  // contains k upper endpoints and at most one interior point. Between
+  // consecutive multiples of span its squared deviation sum is convex.
+  function upperAt(t) {
+    const k = Number(t / span);
+    if (k >= n) return 0;
+    return k * value(N * span - t) ** 2 + (n - k - 1) * value(t) ** 2
+      + value(N * (t % span) - t) ** 2;
+  }
+  const start = lo - N * a, end = hi - N * a;
+  let highSS = Math.max(upperAt(start), upperAt(end));
+  const first = (start + span - 1n) / span, last = end / span;
+  if (first <= last) {
+    // At an interior breakpoint the objective is proportional to k(n−k).
+    const k = minInt(last, maxInt(first, N / 2n));
+    highSS = Math.max(highSS, upperAt(k * span));
+  }
+  const out = spreadResult(result, lowSS, highSS, value(N * span));
+  if (result.rounded) {
+    // Preserve the v0.3 outer support envelope for existing worksheet
+    // consumers. It does not force both endpoint deviations to use the
+    // same mean. The headline and interpretations use the joint limits.
+    const L = value(maxInt(0n, lo - N * b));
+    const H = value(maxInt(0n, N * c - hi));
+    const peak = maxInt(2n * lo, minInt(2n * hi, N * (a + d)));
+    const x = value(peak - 2n * N * a) / 2, y = value(2n * N * d - peak) / 2;
+    out.sdBounds = [Math.sqrt((L ** 2 + H ** 2) / result.den), Math.sqrt(n * x * y / result.den)];
+  }
+  return out;
+}
 function rangeStats(s) {
   const n = size(s),
     den = n - (kind(s) === 'sample' ? 1 : 0),
     rounded = roundMode(s);
-  const [l0, l1] = bound(s, 'minimum'),
-    [h0, h1] = bound(s, 'maximum');
+  const haveMin = !missing(s.minimum), haveMax = !missing(s.maximum);
+  check(haveMin || haveMax, 'minimum', 'Enter at least one observed extreme.', '请至少输入一个实测极值。');
   const [m0, m1] = bound(s, 'mean'),
     [s0, s1] = bound(s, 'sd', { min: 0 });
-  check(h1 >= l0, 'maximum', 'The maximum must be at least the minimum.', '最大值须不小于最小值。');
-  const meanBounds = [l0 + (h0 - l0) / n, h1 - (h1 - l1) / n];
-  const lo = Math.max(meanBounds[0], m0),
-    hi = Math.min(meanBounds[1], m1);
-  const scale = Math.max(Math.abs(l0), Math.abs(h1), Math.abs(m0), Math.abs(m1));
   const result = {
-    n,
-    den,
-    rounded,
-    meanBounds,
-    reportedMean: [m0, m1],
-    reportedSD: [s0, s1],
-    sdBounds: null,
+    n, den, rounded, extremes: 'both',
+    reportedMean: [m0, m1], reportedSD: [s0, s1],
+    sdBounds: null, jointSDBounds: null, interpretations: null,
   };
-  if (disjoint(lo, hi, scale)) return { ...result, outside: true, reason: 'mean' };
-  let minV = 0,
-    maxV = 0;
-  if (rounded) {
-    // Enlarge the support and use the two required extremes for a lower bound.
-    const m = Math.min(hi, Math.max(lo, (l0 + h1) / 2));
-    minV = (Math.max(0, lo - l1) ** 2 + Math.max(0, h0 - hi) ** 2) / den;
-    maxV = (n * Math.max(0, (m - l0) * (h1 - m))) / den;
-  } else if (h1 > l0) {
-    // One observed min and max, n-2 equal interior observations at minimum SD.
-    // At maximum SD all but (at most) one observation lie at an endpoint.
-    const span = h1 - l0;
-    check(
-      span > 64 * Number.EPSILON * scale,
-      'minimum',
-      'Rescale or center these nearly equal coordinates first.',
-      '请先平移或缩放过于接近的数值。'
-    );
-    const z = Math.max(1 / n, Math.min(1 - 1 / n, (m0 - l0) / span));
-    const k = Math.floor(n * z),
-      f = n * z - k;
-    minV = ((z * z + (1 - z) ** 2 + (n > 2 ? (2 * z - 1) ** 2 / (n - 2) : 0)) * span * span) / den;
-    maxV = ((k * (1 - z) ** 2 + (n - k - 1) * z * z + (f - z) ** 2) * span * span) / den;
-  }
-  const a = Math.sqrt(Math.max(0, minV)),
-    b = Math.sqrt(Math.max(0, maxV));
-  const outside = disjoint(Math.max(s0, a), Math.min(s1, b), Math.abs(h1 - l0));
-  return { ...result, sdBounds: [a, b], outside, reason: outside ? 'sd' : 'range' };
+  if (!haveMin || !haveMax) return oneExtreme(s, result, haveMin ? 'minimum' : 'maximum');
+  return twoExtremes(s, result);
 }
 function countStats(s) {
   const n = size(s),
@@ -122,8 +199,20 @@ function productStats(s) {
   const centerProduct = number(s.mx) * number(s.my);
   const gap = number(s.mz) - centerProduct;
   const centerLimit = f * number(s.sx) * number(s.sy);
+  // Two centered observations form a pair of opposites. With two rows
+  // there are only two possible relative orderings, including if an SD
+  // vanishes. Retain the legacy outer-envelope result for existing readers.
+  let pairing = null;
+  if (n === 2) {
+    const low = Math.min(...ends), high = Math.max(...ends), minCov = f * sx[0] * sy[0];
+    const opposite = [low - limit, high - minCov], same = [low + minCov, high + limit];
+    const misses = ([a, b]) =>
+      disjoint(Math.max(a, z[0]), Math.min(b, z[1]), Math.abs(centerProduct) + limit);
+    pairing = { opposite, same, outside: misses(opposite) && misses(same) };
+  }
   return {
     n,
+    pairing,
     rounded: roundMode(s),
     f,
     centerProduct,
@@ -171,15 +260,14 @@ function regressionStats(s) {
 const { distribution } = require('./distribution');
 function statistics(s) {
   const model = pick(s.model, ['range', 'count', 'product', 'regression', 'histogram'], 'model');
-  return finiteTree({
-    model,
-    ...{
-      range: rangeStats,
-      count: countStats,
-      product: productStats,
-      regression: regressionStats,
-      histogram: distribution,
-    }[model](s),
-  });
+  const result = {
+    range: rangeStats,
+    count: countStats,
+    product: productStats,
+    regression: regressionStats,
+    histogram: distribution,
+  }[model](s);
+  const conflict = result.pairing?.outside || result.outside;
+  return finiteTree({ model, conflict, ...result });
 }
 module.exports = { statistics, rangeStats, countStats, productStats, regressionStats, bound };

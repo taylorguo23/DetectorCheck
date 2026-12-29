@@ -63,7 +63,51 @@ const variations = {
   statistics: ['range', 'histogram', 'count', 'product', 'regression'],
   acquisition: ['fft'],
 };
+// Keep the original release fixtures separate so its reference checks
+// remain reproducible. The preview exercises use only synthetic data.
+const exercises = {
+  performance: ['missing-noise', 'calibration'],
+  spectrum: ['sparse-noise'],
+  traces: ['controls'],
+  statistics: ['three-devices', 'one-extreme', 'pairings'],
+  acquisition: [],
+};
+const exampleKeys = (mode) => [...variations[mode], ...exercises[mode]];
 const cases = {
+  calibration: () => ({
+    wavelength: '850', area: '0.25', frequency: '1000',
+    net: '1.10', power: '2.00', noise: '18', reported_detectivity: '1.65e12',
+    uResponsePct: '5', uNoisePct: '4', uAreaPct: '6', uLambdaPct: '0.2', rhoRN: '0.60',
+  }),
+  'missing-noise': () => ({
+    area: '0.25', wavelength: '850', net: '1.10', power: '2.00', noiseMode: 'none',
+    reported_response: '0.55', reported_detectivity: '2.17e12',
+  }),
+  'sparse-noise': () => ({
+    density: 'psd', psdUnit: 'pA²/Hz',
+    data: 'frequency_Hz,PSD_pA2_Hz\n1,1\n10,0.1\n100,0.01\n1000,0.001',
+  }),
+  controls: () => {
+    const draw = signal(852026);
+    const data = csvText([
+      ['A', 'B', 'Control_1', 'Control_2', 'Control_3', 'Control_4'],
+      ...Array.from({ length: 96 }, () => Array.from({ length: 6 }, () => (1 + draw()).toFixed(7))),
+    ]);
+    return {
+      data, sourceA: 'model', sourceB: 'model', direction: 'both', maxLag: '10',
+      span: '12', controlCols: 'C, D, E, F',
+    };
+  },
+  'three-devices': () => ({
+    n: '3', minimum: '0.00', maximum: '10.00', mean: '5.00', sd: '6.00',
+  }),
+  'one-extreme': () => ({
+    n: '5', minimum: '8', mean: '10', sd: '0.50', precision: 'exact',
+  }),
+  pairings: () => ({
+    n: '2', model: 'product', precision: 'exact', convention: 'population',
+    mx: '1', my: '2', sx: '1', sy: '1', mz: '2.75',
+  }),
   diode: () => ({
     wavelength: '850',
     area: '0.25',
@@ -149,7 +193,7 @@ const cases = {
   }),
 };
 function example(mode, key = variations[mode][0]) {
-  if (!variations[mode].includes(key)) throw Error('Unknown example.');
+  if (!exampleKeys(mode).includes(key)) throw Error('Unknown example.');
   const s = blank(mode);
   Object.assign(s.input, cases[key]());
   s.origin = 'demo';
@@ -276,4 +320,4 @@ function operatingPoints() {
     ],
   ]).replace(/\r\n/g, '\n');
 }
-module.exports = { variations, example, operatingPoints };
+module.exports = { variations, exercises, exampleKeys, example, operatingPoints };

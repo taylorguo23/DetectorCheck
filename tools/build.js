@@ -8,6 +8,7 @@ const list = [
   'base',
   'tables',
   'distribution',
+  'uncertainty',
   'physics',
   'stats',
   'spectrum',

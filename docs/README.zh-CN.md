@@ -2,6 +2,10 @@
 
 **[在浏览器中打开 DetectorCheck](https://taylorguo23.github.io/DetectorCheck/)** · [English](../README.md) · [输入格式](inputs.md) · [方法与公式](methods.md) · [验证范围](validation.md)
 
+**预览版 v0.4.0-preview.1** · [体验曲线搜索交互实验](https://taylorguo23.github.io/DetectorCheck/search-experiment.html) · [示例与验证](preview.md)
+
+预览版支持不确定度传播、噪声积分方法对比、同条件对照搜索和小样本统计核查。缺失噪声时，反推出的数值仅说明报告的 D* 所需条件。所有示例均为模拟数据。
+
 DetectorCheck 适用于紫外、可见光和红外光电探测器。可在实验复核、论文投稿前自检或比较器件指标时使用。打开网页后点击右上角 **中文**，无需下载软件、安装或登录。
 
 浏览器从 GitHub Pages 加载应用后，即使断网也能继续使用。文件读取、计算和导出均在本机完成。应用不会上传测量数据，也不会自动保存。点击 **新建工作表** 输入自己的数据，或点击 **打开** 导入本地文件。如需保留结果，请在关闭网页前点击 **导出**。
@@ -43,6 +47,6 @@ DetectorCheck 适用于紫外、可见光和红外光电探测器。可在实验
 
 默认相对容差为 5%，使用 `100 × (报告值 / 计算值 − 1)`。容差仅用于筛查，不能代替测量不确定度。统计核查依赖样本、分母、权重、取整方式和标准差约定。曲线相关性也可能来自共用参考、仪器、环境、滤波、归一化或绘图过程。请先核对原始数值及处理历史。
 
-`npm test` 运行 JavaScript 测试。可用 Python 3.11 或更高版本运行 `python3 tools/reference_check.py`，独立复算公开模拟示例。这些示例未经过盲法实验验证。
+`npm test` 运行 JavaScript 测试。使用 Python 3.11 或更高版本，运行 `python3 tools/reference_check.py` 和 `python3 tools/preview_check.py` 可分别复算原有与新增示例。`python3 tools/bounds_check.py` 以有理数运算独立核查小样本离散度界限。`python3 tools/search_demo.py` 复现模拟搜索。以上均为公开的合成对照，尚未经过盲法实验验证。
 
 工作表及导出文件可能包含原始数据与文件名，请妥善保存在私人目录。公开问题和代码贡献请仅使用模拟数据。

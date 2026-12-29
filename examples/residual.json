@@ -23,6 +23,7 @@
     "bX": "",
     "sourceA": "model",
     "sourceB": "model",
+    "controlCols": "",
     "method": "residual",
     "domain": "linear",
     "direction": "both",

@@ -98,15 +98,36 @@ function pointResult(o, plot) {
     rendered,
     'metricsTable'
   );
-  if (!total)
+  if (o.unavailable.length) {
+    const requested = total + o.unavailable.length;
+    comparison += overline(
+      t('Compared ', '已核查 ') + total + ' / ' + requested +
+        t(' reported values. Missing inputs and reused inputs cannot verify a claim.',
+          ' 个报告值。缺少输入或直接使用报告值时，无法独立验证相应指标。')
+    );
+  } else if (!total)
     comparison += overline(
       t(
         'Enter reported values to compare them with the reconstruction. An input cannot verify itself.',
         '添加报告值即可与复算值比较。用作输入的量无法验证自身。'
       )
     );
-  else comparison += overline(relativeHint(o.tolerancePct));
-  if (o.impliedASD !== null && o.comparisons.find((x) => x.key === 'detectivity').outside) {
+  if (total) comparison += overline(relativeHint(o.tolerancePct));
+  if (o.reportedD !== null && v.detectivity === null) {
+    const requirement = o.impliedASD !== null
+      ? t('At the given area, the reported D* implies a current noise density of ',
+          '在给定面积下，报告的 D* 对应的电流噪声密度为 ') +
+        '<b>' + withUnit(o.impliedASD * 1e15, 'fA/√Hz', 6) + '</b>'
+      : o.impliedArea !== null
+        ? t('With the selected noise basis, the reported D* implies an active area of ',
+            '按所选噪声依据，报告的 D* 对应的有效面积为 ') +
+          '<b>' + withUnit(o.impliedArea * 100, 'mm²', 6) + '</b>'
+        : t('Both area and noise are missing', '缺少面积和噪声');
+    comparison += note(requirement + t(
+      '. D* remains unverified. Obtain independent noise and area records for this operating point.',
+      '。D* 仍未得到独立核实。请核对同一工作条件下的噪声记录和面积依据。'
+    ));
+  } else if (o.comparisons.some((x) => x.key === 'detectivity' && x.outside)) {
     comparison += note(
       t('The reported D* would require ', '要得到报告的 D*，') +
         '<b>' +
@@ -123,10 +144,34 @@ function pointResult(o, plot) {
       'attention'
     );
   }
-  const action = total
-    ? status(outside > 0, t('Within tolerance', '在容差内'), outside + t(' to review', ' 项需核查'))
-    : '';
+  const action = o.state === 'calculated' ? ''
+    : o.state === 'incomplete' ? status(true, '', t('Incomplete', '核查未完成'))
+    : status(o.state === 'review', t('Within tolerance', '在容差内'), outside + t(' to review', ' 项需核查'));
   html += tile(t('Reported vs calculated', '报告值与计算值'), comparison, action);
+  if (o.uncertainty) {
+    const u = o.uncertainty, sig = symbol[u.opticalQuantity];
+    const rows = keys.filter((k) => v[k] !== null).map((k) => {
+      const m = u.metrics[k];
+      return [symbol[k], m ? withUnit(m.absolute, unit[k], 5) : '—',
+        m ? fmt(m.relativePct, 5) + '%' : '—', m ? fmt(m.independentPct, 5) + '%' : '—'];
+    });
+    let body = table(
+      [t('Metric', '指标'), t('Standard u', '标准不确定度'), t('Relative u', '相对不确定度'),
+        t('If independent', '若相互独立')], rows
+    ) + overline('ρ(' + sig + ', iₙ) = ' + fmt(u.rhoSignalNoise, 5) +
+      '  ·  ρ(' + sig + ', A) = ' + fmt(u.rhoSignalArea, 5) + t(
+        '. Other input correlations are zero. EQE uncertainty in % is in percentage points in the standard u column.',
+        '。其他输入相关系数为零。标准不确定度一栏中的 EQE 以百分点表示。'
+      ));
+    if (keys.some((k) => v[k] !== null && u.metrics[k] === null))
+      body += note(t('A dash means a required uncertainty is missing. Supply the uncertainties for that metric or leave it unquantified.',
+        '横线表示尚缺必要的不确定度输入。请补充该指标所需的不确定度，或保留为空。'));
+    body += overline(t(
+      'First-order propagation for small changes (k = 1). The calculation excludes model errors and uncertainty in reported claims. It leaves the tolerance check unchanged.',
+      '采用小扰动的一阶传播（k = 1）。不包含模型误差及报告值本身的不确定度，不改变容差核查。'
+    ));
+    html += tile(t('Measurement uncertainty', '测量不确定度'), body);
+  }
   const refList = [
     [source, o.noise, v.detectivity],
     [t('Shot noise only', '仅散粒噪声'), o.shotASD, o.shotD],
@@ -134,7 +179,7 @@ function pointResult(o, plot) {
     [
       t('Implied by reported D*', '由报告 D* 反推'),
       o.impliedASD,
-      o.comparisons.find((x) => x.key === 'detectivity')?.reported,
+      o.reportedD,
     ],
   ];
   if (v.detectivity !== null) {
@@ -276,6 +321,24 @@ function spectrumResult(o, plot, view) {
       status(o.beyondD + o.beyondCross > 0)
     );
   }
+  if (hz) {
+    const { powerLawRMS, deltaPct, mostSensitive } = o.interpolation;
+    const items = [
+      [t('Linear PSD (default)', '功率谱密度线性插值（默认）'), withUnit(o.rms, 'A', 6)],
+      [t('Power law between points', '相邻点间幂律插值'), withUnit(powerLawRMS, 'A', 6)],
+      [t('Change in RMS', 'RMS 相对变化'), signedPct(deltaPct)],
+    ];
+    if (mostSensitive) items.push([
+      t('Largest change in interval power', '区间噪声功率变化最大处'),
+      rowsText(mostSensitive.first, mostSensitive.last),
+    ]);
+    html += tile(t('How much does interpolation matter?', '插值方法影响多大？'),
+      summary(items) + overline(t(
+        'Both estimates cover the same frequencies. A difference shows how the assumed curve between samples affects RMS. Check the original frequency bins, spurs and filtering.',
+        '两个估计覆盖相同频段。差值反映采样点间曲线假设对 RMS 的影响。请核实原始频率分箱、窄带峰和滤波设置。'
+      ))
+    );
+  }
   const peaks = [];
   if (o.peakR) peaks.push([t('Highest R', '最大 R'), valueAt(o.peakR, 'A/W')]);
   if (o.peakD) peaks.push([t('Highest D*', '最大 D*'), valueAt(o.peakD, 'Jones')]);
@@ -347,6 +410,45 @@ function traceResult(o, plot) {
           t('Signal', '信号') +
           ' ' +
           esc(o.rawR)
+      );
+    }
+    if (o.trials > 1) {
+      const w = o.referenceWindow;
+      const reference = w.residualR === null ? t('Unresolved', '无法分辨') : fmt(w.residualR, 6);
+      html += tile(
+        t('How much did the search change r?', '搜索对相关系数的影响'),
+        table(
+          [t('Window', '窗口'), t('Rows A', 'A 行号'), t('Rows B', 'B 行号'), t('Residual r', '残差 r')],
+          [[t('First at lag 0', '零位移首个窗口'), w.rowsA.join(' → '), w.rowsB.join(' → '), reference],
+            [t('Best |r|', '最大 |r|'), rowsText(first.rowA, last.rowA), rowsText(first.rowB, last.rowB), value(o.residualR)]]
+        ) + overline(t(
+          'The reference uses the first zero-lag window in the first selected direction. The search picks the largest absolute r. Overlapping windows are dependent. Use unrelated controls with the same acquisition settings.',
+          '参照值取首个所选方向下零位移的第一个窗口，搜索则选取绝对相关系数最大者。重叠窗口并不独立。建议使用采集条件一致且无关的对照。'
+        ))
+      );
+    }
+    if (o.controls) {
+      const { rows, comparable, reaching, totalTrials } = o.controls;
+      const tally = comparable
+        ? t('Controls with a peak |r| at least as high as the selected pair', '最大 |r| 不低于目标配对的对照数')
+        : t('No control covered the same usable windows', '没有对照覆盖相同的可用窗口');
+      const describe = (row) => row.status === 'flat' ? t('Flat', '无变异')
+        : row.status === 'differentWindows' ? t('Different windows', '窗口不同')
+        : row.reaches ? t('At least as high', '达到或超过') : t('Lower', '较低');
+      html += tile(
+        t('Same search on control traces', '对照曲线的相同搜索'),
+        summary([
+          [tally, comparable ? reaching + ' / ' + comparable : '—'],
+          [t('Total windows including controls', '含对照的窗口总数'), totalTrials],
+        ]) +
+        table(
+          [t('Against A', '与 A 比较'), t('Peak |r|', '最大 |r|'), t('Usable', '可用'), t('Comparison', '对比')],
+          rows.map((row) => [esc(row.column), row.residualR === null ? '—' : value(Math.abs(row.residualR)),
+            row.eligible + ' / ' + row.trials, describe(row)])
+        ) + overline(t(
+          'Each control replaces B. Only identical sets of usable windows count. This tally describes these controls only. It gives no p-value or verdict about data origin. Save JSON for lags and source rows.',
+          '各对照列分别替代 B。仅统计可用窗口集合完全相同的对照。计数只描述所选对照，不能用作 p 值或判断数据来源。保存 JSON 可查看位移和原始行号。'
+        ))
       );
     }
     html += plot({
@@ -495,36 +597,60 @@ function statResult(o, plot) {
       )
     );
   } else {
-    const outcome = o.outside
+    const outcome = o.conflict
       ? t('Outside the stated constraints', '与给定条件不相容')
       : t('No conflict in this check', '此项核查未见冲突');
-    html = `<section class="verdict ${o.outside ? 'question' : 'neutral'}"><span>${convention} · n = ${o.n}</span><h2>${outcome}</h2>
+    html = `<section class="verdict ${o.conflict ? 'question' : 'neutral'}"><span>${convention} · n = ${o.n}</span><h2>${outcome}</h2>
       <p>${t('This conclusion depends on the inputs, definitions and assumptions below.', '结论取决于以下输入、定义和假设。')}</p></section>`;
     if (o.model === 'range') {
+      const rangeText = o.extremes === 'minimum' ? '≥ ' + fmt(o.meanBounds[0], 6)
+        : o.extremes === 'maximum' ? '≤ ' + fmt(o.meanBounds[1], 6) : interval(o.meanBounds, 6);
+      const sdName = o.den === o.n ? t('Population SD', '总体标准差') : t('Sample SD', '样本标准差');
       const rows = [
-        [t('Mean', '均值'), interval(o.reportedMean, 6), interval(o.meanBounds, 6)],
-        [t('SD', '标准差'), interval(o.reportedSD, 6), interval(o.sdBounds, 6)],
+        [t('Mean', '均值'), interval(o.reportedMean, 6), rangeText],
+        [sdName, interval(o.reportedSD, 6), interval(o.jointSDBounds, 6)],
       ];
       const reason =
         o.reason === 'mean'
           ? t(
-              'The mean cannot fit the two observed extremes. The SD test was skipped.',
-              '均值与所报两个极值不相容，已跳过标准差核查。'
+              'The mean cannot fit the supplied extremes. The SD check was skipped.',
+              '均值与所给实测极值不相容，已跳过标准差核查。'
             )
           : o.reason === 'sd'
             ? t(
-                'The reported SD and the feasible envelope do not intersect.',
-                '所报标准差范围与可行包络无交集。'
+                'The reported spread falls outside the bounds for the selected SD convention.',
+                '所报离散度超出所选标准差定义的允许范围。'
               )
             : t(
-                'The two reported intervals intersect their respective bounds.',
-                '两个报告区间各自与相应边界有交集。'
+                'Both stated intervals overlap their respective bounds.',
+                '两个报告区间分别与相应的允许范围有交集。'
               );
       html += tile(
         t('Mean and standard deviation', '均值与标准差'),
         table([t('Metric', '指标'), claim, t('Allowed bounds', '允许范围')], rows) +
           note(reason, o.outside ? 'attention' : '')
       );
+      if (o.interpretations) {
+        const types = [
+          ['sample', t('Sample SD', '样本标准差')],
+          ['population', t('Population SD', '总体标准差')],
+          ['sem', t('Standard error (SEM)', '均值标准误 (SEM)')],
+        ];
+        html += tile(
+          t('What does ± mean?', '± 代表什么？'),
+          table(
+            [t('Definition', '定义'), t('Bounds', '界限'), t('Same ± value', '同一 ± 数值')],
+            types.map(([key, label]) => {
+              const test = o.interpretations[key];
+              return [label, interval(test.bounds, 6),
+                test.outside ? '<span class="rustText">' + t('Outside', '超出') + '</span>' : t('Overlaps', '有交集')];
+            })
+          ) + overline(t(
+            'The headline uses the selected SD convention. SEM uses sample SD divided by √n for independent observations. Confirm the definition in the measurement record.',
+            '上方结论按所选标准差定义给出。对独立观测，均值标准误为样本标准差除以 √n。请从测量记录核实实际定义。'
+          ))
+        );
+      }
       extra.push(
         o.rounded
           ? t(
@@ -532,8 +658,8 @@ function statResult(o, plot) {
               '取整值采用保守的外界限。落在界内不能保证存在可行样本。请核对实测极值、样本量、权重、标准差与标准误及分母。'
             )
           : t(
-              'Exact-input limits assume continuous unweighted observations and at least one occurrence of each endpoint. Discrete data can impose extra constraints.',
-              '精确输入假设未加权的连续观测，每个极值至少出现一次。离散数据可能存在更多约束。'
+              'Exact-input limits assume continuous unweighted observations and at least one occurrence of each supplied endpoint. A missing endpoint has no additional limit.',
+              '精确输入假设未加权的连续观测，所给极值均至少出现一次。未给出的极值不另加限制。'
             )
       );
     } else if (o.model === 'count') {
@@ -554,6 +680,20 @@ function statResult(o, plot) {
         )
       );
     } else if (o.model === 'product') {
+      if (o.pairing) {
+        html += tile(
+          t('Two possible pairings', '两种可能的配对'),
+          summary([
+            [t('Same order', '同序配对'), interval(o.pairing.same, 7)],
+            [t('Opposite order', '逆序配对'), interval(o.pairing.opposite, 7)],
+          ]) + note(o.pairing.outside
+            ? t('Neither pairing permits this mean product. Confirm that the same two rows supplied all five summaries.',
+                '两种配对均无法得到所报乘积均值。请确认五项统计量是否来自同两行数据。')
+            : t('The reported interval overlaps at least one pairing. Check the original row order.',
+                '报告区间与至少一种配对有交集。请核对原始行顺序。'),
+            o.pairing.outside ? 'attention' : '')
+        );
+      }
       html += tile(
         t('Covariance bound', '协方差界限'),
         summary([

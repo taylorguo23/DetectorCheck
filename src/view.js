@@ -94,8 +94,13 @@ function originName(key) {
 function status(outside, ok = t('Within', '范围内'), problem = t('Review', '需复核')) {
   return `<span class="status ${outside ? 'amber' : 'green'}">${icon(outside ? 'warn' : 'check', 14)}${esc(outside ? problem : ok)}</span>`;
 }
-function table(head, rows, extra = '') {
-  return `<div class="tablewrap ${extra}" tabindex="0"><table><thead><tr>${head.map((h) => '<th scope="col">' + h + '</th>').join('')}</tr></thead><tbody>${rows.map((row) => '<tr>' + row.map((c, i) => (i === 0 ? '<th scope="row">' + c + '</th>' : '<td>' + c + '</td>')).join('') + '</tr>').join('')}</tbody></table></div>`;
+function table(head, rows, extra = 'readings') {
+  const cell = (c, i) => {
+    if (!i) return `<th scope="row">${c}</th>`;
+    if (extra !== 'readings') return `<td>${c}</td>`;
+    return `<td data-title="${esc(head[i])}"><span>${c}</span></td>`;
+  };
+  return `<div class="tablewrap ${extra}" tabindex="0"><table><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 function tile(name, content, action = '', clazz = '') {
   return `<section class="tile ${clazz}"><div class="tileHead"><h2>${name}</h2>${action}</div>${content}</section>`;

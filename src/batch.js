@@ -48,6 +48,12 @@ function batch(data) {
       'outside_tolerance',
       'unavailable',
       'flags',
+      'implied_noise_A_sqrtHz',
+      'implied_area_cm2',
+      'u_R_percent',
+      'u_EQE_percent',
+      'u_NEP_percent',
+      'u_Dstar_percent',
     ],
   ];
   const reports = [];
@@ -82,13 +88,7 @@ function batch(data) {
         values = o.values;
       const outside = o.comparisons.filter((x) => x.outside).map((x) => x.key);
       const delta = (k) => o.comparisons.find((x) => x.key === k)?.deltaPct;
-      const state = outside.length
-        ? 'review'
-        : o.unavailable.length
-          ? 'incomplete'
-          : o.comparisons.length
-            ? 'within'
-            : 'calculated';
+      const state = o.state;
       rows.push([
         i + 1,
         sheet.meta.label,
@@ -105,6 +105,9 @@ function batch(data) {
         outside.join('|'),
         o.unavailable.map((x) => x.key).join('|'),
         o.flags.join('|'),
+        o.impliedASD,
+        o.impliedArea,
+        ...['response', 'eqe', 'nep', 'detectivity'].map((k) => o.uncertainty?.metrics[k]?.relativePct),
       ]);
       reports.push({ row: i + 1, state, result });
     } catch (error) {

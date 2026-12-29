@@ -23,6 +23,7 @@
     "bX": "",
     "sourceA": "model",
     "sourceB": "model",
+    "controlCols": "",
     "method": "transform",
     "domain": "linear",
     "direction": "forward",

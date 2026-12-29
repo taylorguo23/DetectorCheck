@@ -7,8 +7,11 @@ const budget = { windows: 250000, pairs: 24000000 };
 const signed = {};
 // Each channel may have its own coordinate and trailing empty padding. We
 // preserve the original row numbers. No resampling, sorting or gap filling.
-function tracks(s) {
-  const { columns, rows } = selected(s, ['aCol', 'bCol'], ['aX', 'bX']);
+function tracks(s, labels) {
+  const keys = labels.map((_, i) => 'control' + (i + 1));
+  const mapped = { ...s };
+  keys.forEach((key, i) => { mapped[key] = labels[i]; });
+  const { columns, rows } = selected(mapped, ['aCol', 'bCol', ...keys], ['aX', 'bX']);
   function read(key, xKey) {
     const hasX = Object.hasOwn(columns, xKey);
     const track = [];
@@ -16,13 +19,17 @@ function tracks(s) {
     while (end && missing(rows[end - 1][key]) && (!hasX || missing(rows[end - 1][xKey]))) end--;
     check(end >= 2, key, 'Select two or more values in each trace.', '每条曲线至少需要两个数值。');
     for (const row of rows.slice(0, end)) {
-      const x = hasX ? cell(s, row, xKey, signed) : null;
+      const x = hasX ? cell(mapped, row, xKey, signed) : null;
       if (hasX) strictX(x, track.at(-1)?.x, xKey, row.row);
-      track.push({ row: row.row, v: cell(s, row, key, signed), text: row[key], x });
+      track.push({ row: row.row, v: cell(mapped, row, key, signed), text: row[key], x });
     }
     return track;
   }
-  return { columns, a: read('aCol', 'aX'), b: read('bCol', 'bX') };
+  const a = read('aCol', 'aX'), b = read('bCol', 'bX');
+  const controls = keys.map((key) => read(key, 'bX'));
+  check(controls.every((x) => x.length === b.length), 'controlCols',
+    'Controls must cover exactly the same rows as B.', '对照列必须与 B 列覆盖相同的数据行。');
+  return { columns, a, b, controls };
 }
 function overlap(a, b, lag) {
   const i = Math.max(0, -lag),
@@ -223,13 +230,13 @@ function better(candidate, best) {
   if (candidate.reverse !== best.reverse) return !candidate.reverse;
   return Math.abs(candidate.lag) < Math.abs(best.lag);
 }
-function search(s, first, second) {
+function search(s, first, second, runs = 1, mask = null, control = false) {
   const log = pick(s.domain, ['linear', 'log'], 'domain') === 'log';
   const r = number(s.radius, 'radius', { integer: true, min: 1, max: 100 });
   const m = number(s.maxLag, 'maxLag', { integer: true, min: 0, max: 10000 });
   const direction = pick(s.direction, ['forward', 'reverse', 'both'], 'direction');
   const a = residuals(first, r, log, 'aCol'),
-    v = residuals(second, r, log, 'bCol');
+    v = residuals(second, r, log, control ? 'controlCols' : 'bCol');
   const shortest = Math.min(a.length, v.length);
   check(
     shortest >= 12,
@@ -255,22 +262,45 @@ function search(s, first, second) {
       trials += count;
       total += count * width;
       check(
-        trials <= budget.windows && total <= budget.pairs,
+        trials * runs <= budget.windows && total * runs <= budget.pairs,
         'maxLag',
-        'This search is too large. Narrow the rows or lag range, or leave window length empty.',
-        '搜索量过大。请缩小行范围或位移，或留空片段长度。'
+        'The combined search is too large. Reduce rows, lag range or controls, or leave window length empty.',
+        '总搜索量过大。请缩小行范围、位移或对照列数，或留空片段长度。'
       );
       plans.push({ reverse, b, lag, i, j, width, count });
     }
   }
+  let index = 0, sameWindows = true, referenceWindow = null;
   for (const { reverse, b, lag, i, j, width, count } of plans) {
     for (let k = 0; k < count; k++) {
       const stats = moments(a, b, i + k, j + k, width, 'res');
+      // A descriptive reference inside the search, with no extra trials.
+      // Its location cannot shift to avoid a flat or low-correlation patch.
+      if (!control && lag === 0 && k === 0 && reverse === orders[0]) {
+        referenceWindow = {
+          lag: 0, count: width, reversed: reverse, residualR: stats?.r ?? null,
+          rowsA: [a[0].row, a[width - 1].row], rowsB: [b[0].row, b[width - 1].row],
+        };
+      }
+      if (mask) {
+        if (!control) mask[index] = Number(stats !== null);
+        else if (mask[index] !== Number(stats !== null)) sameWindows = false;
+        index++;
+      }
       if (!stats) continue;
       eligible++;
       const hit = { reverse, b, lag, i: i + k, j: j + k, n: width, stats };
       if (better(hit, best)) best = hit;
     }
+  }
+  if (control) {
+    if (!best) return { status: 'flat', trials, eligible, residualR: null };
+    const { lag, reverse, b, i, j, n, stats } = best;
+    return {
+      status: sameWindows ? 'matched' : 'differentWindows', trials, eligible,
+      residualR: stats.r, lag, reversed: reverse, count: n,
+      rowsA: [a[i].row, a[i + n - 1].row], rowsControl: [b[j].row, b[j + n - 1].row],
+    };
   }
   check(
     best !== null,
@@ -307,6 +337,7 @@ function search(s, first, second) {
     points,
     count: n,
     residualR: stats.r,
+    referenceWindow,
     rawR: raw?.r ?? null,
     domain: s.domain,
     radius: r,
@@ -326,8 +357,36 @@ function traces(s) {
   const method = pick(s.method, ['residual', 'transform'], 'method');
   const sourceA = pick(s.sourceA, sources, 'sourceA'),
     sourceB = pick(s.sourceB, sources, 'sourceB');
-  const { a, b, columns } = tracks(s);
-  const result = (method === 'residual' ? search : fixed)(s, a, b);
+  const labels = method === 'residual' && !missing(s.controlCols)
+    ? s.controlCols.split(/[,，]/).map((v) => v.trim().toUpperCase()) : [];
+  check(labels.length <= 8 && labels.every((x) => /^[A-Z]{1,3}$/.test(x)), 'controlCols',
+    'Give up to eight distinct column letters separated by commas.', '最多提供八个不同的列号，使用逗号分隔。');
+  let parsed;
+  try {
+    parsed = tracks(s, labels);
+  } catch (err) {
+    if (/^control\d+$/.test(err.field)) err.field = 'controlCols';
+    throw err;
+  }
+  const { a, b, columns, controls } = parsed;
+  // Compare maximum with maximum, using the same A and full search plan.
+  // Even one changed eligibility decision excludes a control from the count.
+  const runs = 1 + controls.length;
+  const mask = controls.length ? new Uint8Array(budget.windows) : null;
+  const result = method === 'residual' ? search(s, a, b, runs, mask) : fixed(s, a, b);
+  if (controls.length) {
+    const rows = controls.map((series, i) => {
+      const hit = search(s, a, series, runs, mask, true);
+      const reaches = hit.status === 'matched'
+        ? Math.abs(hit.residualR) >= Math.abs(result.residualR) - 1e-13 : null;
+      return { column: labels[i], ...hit, reaches };
+    });
+    result.controls = {
+      rows, comparable: rows.filter((x) => x.reaches !== null).length,
+      reaching: rows.filter((x) => x.reaches).length, totalTrials: runs * result.trials,
+      totalPairs: runs * result.comparedPairs,
+    };
+  }
   if ([sourceA, sourceB].includes('model')) result.flags.push('model');
   if ([sourceA, sourceB].some((f) => f === 'raster' || f === 'vector')) result.flags.push('digitized');
   return finiteTree({ ...result, columns, lengthA: a.length, lengthB: b.length, sourceA, sourceB });

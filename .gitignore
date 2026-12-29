@@ -17,6 +17,8 @@
 *.zip
 !/dist/DetectorCheck-offline.zip
 !/dist/SHA256SUMS.txt
+!/dist/search-scores.csv
+!/dist/search-experiment.html
 *.bundle
 *.png
 *.jpg
@@ -50,3 +52,12 @@ Thumbs.db
 !/examples/product.json
 !/examples/regression.json
 !/examples/fft.json
+!/examples/missing-noise.json
+!/examples/calibration.json
+!/examples/sparse-noise.json
+!/examples/sparse-noise.csv
+!/examples/controls.json
+!/examples/controls.csv
+!/examples/three-devices.json
+!/examples/one-extreme.json
+!/examples/pairings.json

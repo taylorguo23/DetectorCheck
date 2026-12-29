@@ -1,12 +1,13 @@
 'use strict';
 const { U, check, pick, finiteTree } = require('./base');
 const { performance, acquisition } = require('./physics');
+const { budgetDefaults } = require('./uncertainty');
 const { spectrum } = require('./spectrum');
 const { statistics } = require('./stats');
 const { traces, sources } = require('./compare');
 const { csvText, LIMITS } = require('./tables');
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0-preview.1';
 const SCHEMA = 'detectorcheck.worksheet.v1';
 const engines = { performance, spectrum, traces, statistics, acquisition };
 const modes = Object.keys(engines);
@@ -50,7 +51,7 @@ const units = {
 };
 const table = { data: '', first: '2', last: '' };
 const defaults = {
-  performance: { signalMode: 'net', powerMode: 'power', noiseMode: 'asd', tolerance: '5' },
+  performance: { signalMode: 'net', powerMode: 'power', noiseMode: 'asd', tolerance: '5', ...budgetDefaults },
   spectrum: {
     ...table,
     sweep: 'frequency',
@@ -77,6 +78,7 @@ const defaults = {
     bX: '',
     sourceA: 'unknown',
     sourceB: 'unknown',
+    controlCols: '',
     method: 'residual',
     domain: 'linear',
     direction: 'forward',
@@ -263,6 +265,8 @@ function tidyCSV(sheet) {
       o.sourceQuantity === 'efficiency' ? 'reported_response_A_W' : 'reported_eqe_percent',
       'delta_cross_percent',
       'outside_cross_tolerance',
+      ...(o.sweep === 'frequency'
+        ? ['interval_from_row', 'interval_linear_PSD_A2', 'interval_power_law_PSD_A2'] : []),
     ];
     rows = [
       headers,
@@ -280,6 +284,7 @@ function tidyCSV(sheet) {
         p.reportedCross,
         p.deltaCross,
         p.outsideCross,
+        ...(o.sweep === 'frequency' ? [p.intervalFromRow, p.linearPower, p.powerLawPower] : []),
       ]),
     ];
   } else if (mode === 'traces') {
@@ -297,6 +302,12 @@ function tidyCSV(sheet) {
         'delta_percent',
         'outside_tolerance',
         'check',
+        'overall_status',
+        'implied_noise_A_sqrtHz',
+        'implied_area_cm2',
+        'standard_uncertainty',
+        'relative_standard_uncertainty_percent',
+        'independent_uncertainty_percent',
       ],
     ];
     for (const [key, value] of Object.entries(o.values)) {
@@ -311,6 +322,12 @@ function tidyCSV(sheet) {
         c?.deltaPct,
         c?.outside,
         c ? 'compared' : (u?.reason ?? ''),
+        o.state,
+        key === 'detectivity' ? o.impliedASD : null,
+        key === 'detectivity' ? o.impliedArea : null,
+        o.uncertainty?.metrics[key]?.absolute,
+        o.uncertainty?.metrics[key]?.relativePct,
+        o.uncertainty?.metrics[key]?.independentPct,
       ]);
     }
   } else {

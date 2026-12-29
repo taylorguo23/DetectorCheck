@@ -1,0 +1,42 @@
+{
+  "schema": "detectorcheck.worksheet.v1",
+  "mode": "spectrum",
+  "origin": "demo",
+  "meta": {
+    "label": "",
+    "reference": "",
+    "conditions": "",
+    "notes": "",
+    "source": "model",
+    "file": "",
+    "sheet": "",
+    "digest": "",
+    "edited": ""
+  },
+  "input": {
+    "data": "frequency_Hz,PSD_pA2_Hz\n1,1\n10,0.1\n100,0.01\n1000,0.001",
+    "first": "2",
+    "last": "",
+    "sweep": "frequency",
+    "density": "psd",
+    "optical": "response",
+    "xCol": "A",
+    "yCol": "B",
+    "auxCol": "",
+    "claimCol": "",
+    "crossCol": "",
+    "hzUnit": "Hz",
+    "lambdaUnit": "nm",
+    "asdUnit": "A/√Hz",
+    "psdUnit": "pA²/Hz",
+    "responseUnit": "A/W",
+    "efficiencyUnit": "%",
+    "tolerance": "5",
+    "area": "",
+    "areaUnit": "mm²",
+    "fixedR": "",
+    "fixedRUnit": "A/W",
+    "fixedASD": "",
+    "fixedASDUnit": "fA/√Hz"
+  }
+}

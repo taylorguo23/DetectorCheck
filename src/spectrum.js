@@ -14,6 +14,16 @@ const {
 } = require('./base');
 const { metrics, eqePercent, fromEQE } = require('./physics');
 const { selected, cell, strictX } = require('./tables');
+// Under a power law between positive PSD samples, the integral equals
+// log(f1/f0) times the logarithmic mean of f*PSD. This also covers 1/f.
+function powerLawArea(f0, f1, S0, S1) {
+  const g0 = f0 * S0, g1 = f1 * S1;
+  const a = Math.min(g0, g1), b = Math.max(g0, g1);
+  const width = Math.log1p((f1 - f0) / f0);
+  if (a === b) return width * a;
+  const logRatio = b < 2 * a ? Math.log1p((b - a) / a) : Math.log(b) - Math.log(a);
+  return width * ((b - a) / logRatio);
+}
 function spectrum(s) {
   const hz = pick(s.sweep, ['frequency', 'wavelength'], 'sweep') === 'frequency';
   const psd = hz && pick(s.density, ['asd', 'psd'], 'density') === 'psd';
@@ -69,7 +79,7 @@ function spectrum(s) {
     previousPSD = null,
     worstD = null,
     worstCross = null;
-  const integral = [],
+  const integral = [], logIntegral = [],
     gaps = [],
     points = [];
   for (const row of rows) {
@@ -105,7 +115,13 @@ function spectrum(s) {
       worstCross = { ...qc, row: row.row, x: point.x };
     if (prev !== null) {
       gaps.push(x - prev);
-      if (hz) integral.push(((x - prev) * (previousPSD + noise * noise)) / 2);
+      if (hz) {
+        point.intervalFromRow = points.at(-1).row;
+        point.linearPower = ((x - prev) * (previousPSD + noise * noise)) / 2;
+        point.powerLawPower = powerLawArea(prev, x, previousPSD, noise * noise);
+        integral.push(point.linearPower);
+        logIntegral.push(point.powerLawPower);
+      }
     }
     prev = x;
     previousPSD = hz ? noise * noise : null;
@@ -125,6 +141,19 @@ function spectrum(s) {
           value: points[0][key],
         });
   const rms = hz ? sane(Math.sqrt(sum(integral)), 'yCol', true) : null;
+  let interpolation = null;
+  if (hz) {
+    const powerLawRMS = sane(Math.sqrt(sum(logIntegral)), 'yCol', true);
+    const change = (p) => Math.abs(p.powerLawPower - p.linearPower);
+    // Retain the earliest interval when differences agree within roundoff.
+    const sensitive = points.slice(1).reduce((best, p) =>
+      change(p) > change(best) * (1 + 1e-12) ? p : best);
+    interpolation = {
+      powerLawRMS, deltaPct: 100 * (powerLawRMS / rms - 1),
+      mostSensitive: change(sensitive) > 1e-12 * Math.max(rms ** 2, powerLawRMS ** 2)
+        ? { first: sensitive.intervalFromRow, last: sensitive.row, deltaPower: change(sensitive) } : null,
+    };
+  }
   return finiteTree({
     sweep: s.sweep,
     area,
@@ -134,6 +163,7 @@ function spectrum(s) {
     points,
     flags,
     rms,
+    interpolation,
     columns,
     range: [points[0].x, points.at(-1).x],
     xUnit: hz ? 'Hz' : 'nm',

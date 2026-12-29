@@ -10,7 +10,7 @@ function batchView(job, show, modeLabel) {
     within: t('Within', '范围内'),
     review: t('Review', '需核查'),
     invalid: t('Invalid input', '输入有误'),
-    incomplete: t('Incomplete', '缺少输入'),
+    incomplete: t('Incomplete', '核查未完成'),
     calculated: t('Calculated only', '仅计算'),
   };
   const file = job.meta.file;
