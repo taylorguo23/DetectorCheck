@@ -1,8 +1,10 @@
 # DetectorCheck 光电探测器性能核查
 
-[English](../README.md) · [输入格式](inputs.md) · [方法与公式](methods.md) · [验证范围](validation.md)
+**[在浏览器中打开 DetectorCheck](https://taylorguo23.github.io/DetectorCheck/)** · [English](../README.md) · [输入格式](inputs.md) · [方法与公式](methods.md) · [验证范围](validation.md)
 
-DetectorCheck 适用于紫外、可见光和红外光电探测器。可在实验复核、论文投稿前自检或比较器件指标时使用。所有计算均在本机运行。
+DetectorCheck 适用于紫外、可见光和红外光电探测器。可在实验复核、论文投稿前自检或比较器件指标时使用。打开网页后点击右上角 **中文**，无需下载软件、安装或登录。
+
+浏览器从 GitHub Pages 加载应用后，即使断网也能继续使用。文件读取、计算和导出均在本机完成。应用不会上传测量数据，也不会自动保存。点击 **新建工作表** 输入自己的数据，或点击 **打开** 导入本地文件。如需保留结果，请在关闭网页前点击 **导出**。
 
 ## 离线使用
 

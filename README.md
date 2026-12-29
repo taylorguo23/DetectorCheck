@@ -2,17 +2,20 @@
 
 **Photodetector performance verification · UV, visible and infrared**
 
-**[Download the offline app (ZIP)](https://raw.githubusercontent.com/taylorguo23/DetectorCheck/main/dist/DetectorCheck-offline.zip)** · [Checksums](dist/SHA256SUMS.txt) · [中文说明](docs/README.zh-CN.md) · [Input formats](docs/inputs.md) · [Equations](docs/methods.md) · [Validation](docs/validation.md)
+**[Open DetectorCheck in your browser](https://taylorguo23.github.io/DetectorCheck/)** · [Download the offline app (ZIP)](https://raw.githubusercontent.com/taylorguo23/DetectorCheck/main/dist/DetectorCheck-offline.zip) · [中文说明](docs/README.zh-CN.md)
 
-DetectorCheck helps you check a device result before using it in a manuscript, comparing it with another detector or planning a measurement. Enter one operating point, inspect a spectrum, compare two traces or review multiple devices in a table. Calculations run locally in your browser or through a command line.
+Enter one operating point, inspect a spectrum, compare two traces or review multiple devices in a table. The web app needs no account or installation. GitHub Pages serves the app. Your browser reads your files and runs every calculation locally, even if you disconnect after opening the page.
+
+Try the synthetic 850 nm photodiode below. Select **New worksheet** to enter your measurements or **Open** to import a local file. Use **Export** before closing the tab to keep your results.
+
+[Input formats](docs/inputs.md) · [Equations](docs/methods.md) · [Validation](docs/validation.md) · [Checksums](dist/SHA256SUMS.txt)
 
 ![DetectorCheck showing a synthetic photodiode example with the operating point, calculated metrics and a detectivity comparison](docs/workspace.png)
 
-## Try it offline
+## Keep a copy offline
 
 1. Download and extract **DetectorCheck-offline.zip** using the link above.
 2. Open **DetectorCheck.html** in a current desktop browser. If you downloaded the source using **Code → Download ZIP**, open [`dist/DetectorCheck.html`](dist/DetectorCheck.html) instead.
-3. Try the synthetic photodiode example below. Choose **New worksheet** for your own data or **Open** to import a table.
 
 The app works offline in English and Chinese. The HTML file is self-contained. No installation, account or local server is needed.
 
@@ -73,6 +76,6 @@ DetectorCheck works with entered numerical data. A PDF figure needs a documented
 
 ## Privacy and contributions
 
-The browser app runs entirely in memory, without network requests, telemetry or automatic saving. Its content security policy blocks network connections. Keep exported worksheets, source documents and reports in a private local folder. They may contain original data and filenames.
+The hosted app makes an initial request to GitHub Pages to load the HTML. DetectorCheck keeps worksheets in memory and has no telemetry, uploads or automatic saving. Its content security policy blocks network connections from the app. For work on a disconnected device, use the offline copy. Keep exported worksheets, source documents and reports in a private local folder. They may contain original data and filenames.
 
 Use synthetic inputs in issues, examples and pull requests. See [contributing](CONTRIBUTING.md), [security](SECURITY.md) and the [MIT license](LICENSE).

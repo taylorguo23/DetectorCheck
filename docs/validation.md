@@ -28,6 +28,17 @@ python3 tools/browser_check.py --browser /usr/bin/chromium
 
 The suite loads the compiled HTML in memory in an offline browser context. It checks desktop and mobile layouts, both languages, JSON reopening, CSV and SVG downloads, print output, invalid files, batch filtering and a two-sheet workbook with an intentionally stale formula cache. It fails on page errors or outgoing requests. A managed browser may restrict local HTML, script execution or downloads. Test the intended desktop environment before distributing the app there.
 
+## Verify the hosted app
+
+GitHub Pages serves `index.html` from the root of the `gh-pages` branch. The branch contains only the released standalone HTML and an empty `.nojekyll` marker. For each deployment, compare the public page with the matching release on a trusted checkout. For example, run these commands from the repository root on a system with `curl` and `cmp`.
+
+```sh
+curl --fail --silent --show-error https://taylorguo23.github.io/DetectorCheck/ --output dist/pages-check.html
+cmp dist/DetectorCheck.html dist/pages-check.html
+```
+
+To check local processing, open the browser's Network panel in a clean profile, load the [web app](https://taylorguo23.github.io/DetectorCheck/) and clear the initial page request. Open a synthetic worksheet, change the noise basis and export a CSV. The app should make no further network requests. Switch the browser to offline mode without refreshing and repeat the calculation. Use only synthetic files for this check.
+
 ## Interpretation
 
 These checks test software behavior on known data. They do not estimate the prevalence of experimental problems. The controls are public, deterministic and reproducible. They are unsuitable for measuring generalization to held-out experiments.
